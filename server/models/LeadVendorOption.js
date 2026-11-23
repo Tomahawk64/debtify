@@ -26,20 +26,22 @@ const leadVendorOptionSchema = new mongoose.Schema({
     max: [100, 'Revenue percentage cannot exceed 100']
   },
   // How this vendor is paid in Payment Status:
-  //   CPL — cost per lead: revenue = revenuePercentage % of enrolled debt.
-  //   CPA — cost per acquisition: a fixed cpaRate ($) per SALE lead whose call
-  //         lasted more than CPA_MIN_CALL_SECONDS (see utils/vendorRevenue.js).
-  // Entries created before this field existed have no value and behave as CPL.
+  // The stored values are deliberately neutral so the display names
+  // (MODEL_LABELS in utils/vendorRevenue.js) can change without touching data:
+  //   PERCENT - revenue = revenuePercentage % of enrolled debt (shown as "CPA").
+  //   FLAT    - a fixed flatRate ($) per SALE lead whose call lasted more than
+  //             FLAT_MIN_CALL_SECONDS, see utils/vendorRevenue.js (shown as "CPL").
+  // Entries with no value behave as PERCENT.
   // Like revenuePercentage, never returned to non-admin users.
   paymentModel: {
     type: String,
-    enum: ['CPL', 'CPA'],
-    default: 'CPL'
+    enum: ['PERCENT', 'FLAT'],
+    default: 'PERCENT'
   },
-  cpaRate: {
+  flatRate: {
     type: Number,
-    min: [0, 'CPA rate cannot be negative'],
-    max: [1000000, 'CPA rate is too large']
+    min: [0, 'Rate cannot be negative'],
+    max: [1000000, 'Rate is too large']
   },
   createdBy: {
     type: mongoose.Schema.Types.ObjectId,

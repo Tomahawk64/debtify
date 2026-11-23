@@ -6,19 +6,22 @@ import toast from 'react-hot-toast';
 // Main-org-admin-only management UI for the Lead Vendor options list —
 // the controlled vocabulary Agent2 picks a "Lead Vendor" from when
 // creating a lead, and the pool a Multi Vendor Admin's access is drawn from.
-// Each vendor is paid either per lead (CPL: a % of enrolled debt) or per
-// acquisition (CPA: a fixed rate for every sale whose call ran past the limit).
+// Each vendor is paid either as a % of enrolled debt ("CPA") or at a fixed rate for
+// every sale whose call ran past the limit ("CPL"). Stored/API values are the neutral
+// PERCENT / FLAT; MODEL_LABELS below is the only place the display names live.
 
 const selectCls = 'px-2.5 py-2 border-2 border-gray-200 rounded-xl text-sm font-semibold text-gray-700 bg-white focus:ring-2 focus:ring-cyan-400 focus:border-transparent transition-all';
+
+const MODEL_LABELS = { PERCENT: 'CPA', FLAT: 'CPL' };
 
 const isBlank = (v) => v === undefined || v === null || v === '';
 const rateText = (n) => Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const ModelBadge = ({ model }) => (
   <span className={`ml-2 px-1.5 py-0.5 rounded-md text-[10px] font-bold align-middle ${
-    model === 'CPA' ? 'bg-amber-100 text-amber-700' : 'bg-sky-100 text-sky-700'
+    model === 'FLAT' ? 'bg-amber-100 text-amber-700' : 'bg-sky-100 text-sky-700'
   }`}>
-    {model}
+    {MODEL_LABELS[model]}
   </span>
 );
 
@@ -26,12 +29,12 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
   const [options, setOptions] = useState([]);
   const [loading, setLoading] = useState(false);
   const [newName, setNewName] = useState('');
-  const [newModel, setNewModel] = useState('CPL');
+  const [newModel, setNewModel] = useState('PERCENT');
   const [newRate, setNewRate] = useState('');
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [editingName, setEditingName] = useState('');
-  const [editingModel, setEditingModel] = useState('CPL');
+  const [editingModel, setEditingModel] = useState('PERCENT');
   const [editingPct, setEditingPct] = useState('');
   const [editingRate, setEditingRate] = useState('');
   const [defaultPct, setDefaultPct] = useState(3);
@@ -46,7 +49,7 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
       if (res.data?.success) {
         setOptions(res.data.data || []);
         if (typeof res.data.defaultRevenuePercentage === 'number') setDefaultPct(res.data.defaultRevenuePercentage);
-        if (typeof res.data.cpaMinCallSeconds === 'number') setMinSeconds(res.data.cpaMinCallSeconds);
+        if (typeof res.data.flatMinCallSeconds === 'number') setMinSeconds(res.data.flatMinCallSeconds);
       }
     } catch {
       toast.error('Failed to load lead vendor options');
@@ -59,11 +62,11 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
     if (isOpen) fetchOptions();
     else {
       setNewName('');
-      setNewModel('CPL');
+      setNewModel('PERCENT');
       setNewRate('');
       setEditingId(null);
       setEditingName('');
-      setEditingModel('CPL');
+      setEditingModel('PERCENT');
       setEditingPct('');
       setEditingRate('');
       setConfirmDeleteId(null);
@@ -71,12 +74,12 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
   }, [isOpen]);
 
   // Returns the parsed rate, or null (after showing a toast) when it is missing/invalid.
-  const parseCpaRate = (text) => {
+  const parseFlatRate = (text) => {
     const t = String(text).trim();
-    if (t === '') { toast.error('Enter the CPA rate'); return null; }
+    if (t === '') { toast.error(`Enter the ${MODEL_LABELS.FLAT} rate`); return null; }
     const n = Number(t);
     if (!Number.isFinite(n) || n < 0 || n > 1000000) {
-      toast.error('CPA rate must be a number of 0 or more');
+      toast.error(`${MODEL_LABELS.FLAT} rate must be a number of 0 or more`);
       return null;
     }
     return n;
@@ -86,10 +89,10 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
     const name = newName.trim();
     if (!name) { toast.error('Enter a name'); return; }
     const body = { name, paymentModel: newModel };
-    if (newModel === 'CPA') {
-      const rate = parseCpaRate(newRate);
+    if (newModel === 'FLAT') {
+      const rate = parseFlatRate(newRate);
       if (rate === null) return;
-      body.cpaRate = rate;
+      body.flatRate = rate;
     }
     setAdding(true);
     try {
@@ -97,7 +100,7 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
       if (res.data?.success) {
         toast.success('Lead vendor added');
         setNewName('');
-        setNewModel('CPL');
+        setNewModel('PERCENT');
         setNewRate('');
         await fetchOptions();
         onChanged?.();
@@ -113,9 +116,9 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
     setConfirmDeleteId(null);
     setEditingId(opt._id);
     setEditingName(opt.name);
-    setEditingModel(opt.paymentModel === 'CPA' ? 'CPA' : 'CPL');
+    setEditingModel(opt.paymentModel === 'FLAT' ? 'FLAT' : 'PERCENT');
     setEditingPct(isBlank(opt.revenuePercentage) ? '' : String(opt.revenuePercentage));
-    setEditingRate(isBlank(opt.cpaRate) ? '' : String(opt.cpaRate));
+    setEditingRate(isBlank(opt.flatRate) ? '' : String(opt.flatRate));
   };
 
   const saveEdit = async (id) => {
@@ -123,10 +126,10 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
     if (!name) { toast.error('Name cannot be empty'); return; }
 
     const body = { name, paymentModel: editingModel };
-    if (editingModel === 'CPA') {
-      const rate = parseCpaRate(editingRate);
+    if (editingModel === 'FLAT') {
+      const rate = parseFlatRate(editingRate);
       if (rate === null) return;
-      body.cpaRate = rate;
+      body.flatRate = rate;
     } else {
       // blank = use the default percentage
       const pctText = editingPct.trim();
@@ -202,7 +205,7 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
             </div>
             <div>
               <h2 className="text-lg font-bold text-gray-900">Manage Lead Vendors</h2>
-              <p className="text-xs text-gray-500">Options Agent2 can pick when adding a lead, and how each vendor is paid (CPL % or CPA rate)</p>
+              <p className="text-xs text-gray-500">Options Agent2 can pick when adding a lead, and how each vendor is paid (CPA % or CPL rate)</p>
             </div>
           </div>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 transition-colors">
@@ -238,10 +241,10 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
               onChange={e => setNewModel(e.target.value)}
               className={selectCls}
             >
-              <option value="CPL">CPL (cost per lead)</option>
-              <option value="CPA">CPA (cost per acquisition)</option>
+              <option value="PERCENT">CPA (cost per acquisition)</option>
+              <option value="FLAT">CPL (cost per lead)</option>
             </select>
-            {newModel === 'CPA' && (
+            {newModel === 'FLAT' && (
               <div className="flex items-center gap-1" title={`Fixed amount paid to the vendor for each sale whose call lasted more than ${minSeconds} seconds`}>
                 <span className="text-sm font-semibold text-gray-500">$</span>
                 <input
@@ -252,13 +255,13 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
                   onChange={e => setNewRate(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter') handleAdd(); }}
                   placeholder="Rate"
-                  aria-label="CPA rate"
+                  aria-label="CPL rate"
                   className="w-24 px-2 py-2 border-2 border-gray-200 rounded-xl text-sm font-medium text-right focus:ring-2 focus:ring-cyan-400 focus:border-transparent transition-all"
                 />
               </div>
             )}
           </div>
-          {newModel === 'CPA' && (
+          {newModel === 'FLAT' && (
             <p className="text-[11px] text-gray-400">
               Paid a fixed rate per sale lead only when the call lasted more than {minSeconds} seconds.
             </p>
@@ -274,7 +277,7 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
           ) : (
             <div className="space-y-2">
               {options.map(opt => {
-                const model = opt.paymentModel === 'CPA' ? 'CPA' : 'CPL';
+                const model = opt.paymentModel === 'FLAT' ? 'FLAT' : 'PERCENT';
                 const isEditing = editingId === opt._id;
                 const isConfirming = confirmDeleteId === opt._id;
                 return (
@@ -296,10 +299,10 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
                           aria-label="Payment type"
                           className="px-2 py-1.5 border-2 border-cyan-300 rounded-lg text-sm font-semibold text-gray-700 bg-white focus:ring-2 focus:ring-cyan-400 focus:border-transparent"
                         >
-                          <option value="CPL">CPL</option>
-                          <option value="CPA">CPA</option>
+                          <option value="PERCENT">{MODEL_LABELS.PERCENT}</option>
+                          <option value="FLAT">{MODEL_LABELS.FLAT}</option>
                         </select>
-                        {editingModel === 'CPA' ? (
+                        {editingModel === 'FLAT' ? (
                           <div className="flex items-center gap-1 shrink-0" title={`Fixed amount paid for each sale whose call lasted more than ${minSeconds} seconds`}>
                             <span className="text-sm font-semibold text-gray-500">$</span>
                             <input
@@ -310,7 +313,7 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
                               onChange={e => setEditingRate(e.target.value)}
                               onKeyDown={e => { if (e.key === 'Enter') saveEdit(opt._id); }}
                               placeholder="Rate"
-                              aria-label="CPA rate"
+                              aria-label="CPL rate"
                               className="w-24 px-2 py-1.5 border-2 border-cyan-300 rounded-lg text-sm font-medium text-right focus:ring-2 focus:ring-cyan-400 focus:border-transparent"
                             />
                           </div>
@@ -338,11 +341,11 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
                           {opt.name}
                           <ModelBadge model={model} />
                         </span>
-                        {model === 'CPA' ? (
-                          <span className={`text-xs ${isBlank(opt.cpaRate) ? 'text-red-500' : 'text-emerald-600 font-semibold'}`}>
-                            {isBlank(opt.cpaRate)
-                              ? 'CPA rate missing'
-                              : `$${rateText(opt.cpaRate)} per sale over ${minSeconds}s`}
+                        {model === 'FLAT' ? (
+                          <span className={`text-xs ${isBlank(opt.flatRate) ? 'text-red-500' : 'text-emerald-600 font-semibold'}`}>
+                            {isBlank(opt.flatRate)
+                              ? 'CPL rate missing'
+                              : `$${rateText(opt.flatRate)} per sale over ${minSeconds}s`}
                           </span>
                         ) : (
                           <span className={`text-xs ${isBlank(opt.revenuePercentage) ? 'text-gray-400' : 'text-emerald-600 font-semibold'}`}>

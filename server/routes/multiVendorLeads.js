@@ -18,7 +18,7 @@ const { protect, authorize } = require('../middleware/auth');
 const handleValidationErrors = require('../middleware/validation');
 const { formatEasternTime } = require('../utils/timeFilters');
 const { escapeRegex } = require('../utils/regexUtils');
-const { DEFAULT_REVENUE_PERCENTAGE, CPA_MIN_CALL_SECONDS, getVendorPayoutConfigs } = require('../utils/vendorRevenue');
+const { DEFAULT_REVENUE_PERCENTAGE, FLAT_MIN_CALL_SECONDS, getVendorPayoutConfigs } = require('../utils/vendorRevenue');
 
 const router = express.Router();
 
@@ -78,11 +78,11 @@ const dateQueryValidation = [
 router.get('/sub-vendors', protect, authorize('multivendor_admin', 'superadmin'), async (req, res) => {
   try {
     const vendors = await resolveAllowedVendors(req.user, null);
-    // Which payout model (CPL / CPA) each vendor uses, so the Payment Status page
+    // Which payout model (PERCENT / FLAT) each vendor uses, so the Payment Status page
     // knows which view(s) to offer. The rate itself is never exposed here.
     const configs = await getVendorPayoutConfigs();
     const vendorModels = {};
-    for (const v of vendors) vendorModels[v] = configs.has(v) ? configs.get(v).model : 'CPL';
+    for (const v of vendors) vendorModels[v] = configs.has(v) ? configs.get(v).model : 'PERCENT';
     res.json({ success: true, data: vendors, vendorModels });
   } catch (err) {
     console.error('[MultiVendor] sub-vendors fetch error:', err);
@@ -249,15 +249,15 @@ const paymentListValidation = [
     .optional()
     .isIn(['', 'not_set', ...PAYMENT_STATUSES.filter(Boolean)])
     .withMessage('Invalid paymentStatusFilter'),
-  query('model').optional().isIn(['CPL', 'CPA']).withMessage('model must be CPL or CPA'),
+  query('model').optional().isIn(['PERCENT', 'FLAT']).withMessage('model must be PERCENT or FLAT'),
 ];
 
-const buildPaymentFilter = (q, vendorMatch, dateMode, model = 'CPL') => {
+const buildPaymentFilter = (q, vendorMatch, dateMode, model = 'PERCENT') => {
   const filter = { leadProgressStatus: { $in: SALE_STATUSES }, leadVendor: vendorMatch };
   const and = [];
 
-  // CPA views don't show payment status, so it is neither filterable nor searchable there.
-  if (model === 'CPA') {
+  // FLAT views don't show payment status, so it is neither filterable nor searchable there.
+  if (model === 'FLAT') {
     // (no payment status condition)
   } else if (q.paymentStatusFilter === 'not_set') {
     and.push({ $or: [{ paymentStatus: '' }, { paymentStatus: null }] }); // null also matches "field missing"
@@ -281,7 +281,7 @@ const buildPaymentFilter = (q, vendorMatch, dateMode, model = 'CPL') => {
   if (q.search) {
     const re = { $regex: escapeRegex(q.search), $options: 'i' };
     and.push({
-      $or: [{ name: re }, { phone: re }, { leadId: re }, { leadVendor: re }, ...(model === 'CPA' ? [] : [{ paymentStatus: re }])]
+      $or: [{ name: re }, { phone: re }, { leadId: re }, { leadVendor: re }, ...(model === 'FLAT' ? [] : [{ paymentStatus: re }])]
     });
   }
 
@@ -290,38 +290,38 @@ const buildPaymentFilter = (q, vendorMatch, dateMode, model = 'CPL') => {
 };
 
 // Lists the SALE leads of one payout model.
-//   CPL — enrolled debt × the vendor's revenue %, with payment status / type / draft dates.
-//   CPA — the vendor's fixed rate for each lead whose (admin-entered) call lasted
-//         more than CPA_MIN_CALL_SECONDS, otherwise $0. No payment-status fields.
-// `model` comes from ?model= and defaults to CPL, so older clients keep working.
+//   PERCENT - enrolled debt × the vendor's revenue %, with payment status / type / draft dates.
+//   FLAT    - the vendor's fixed rate for each lead whose (admin-entered) call lasted
+//         more than FLAT_MIN_CALL_SECONDS, otherwise $0. No payment-status fields.
+// `model` comes from ?model= and defaults to PERCENT.
 const listPaymentSales = async (req, res, { vendorMatch, dateMode, includeEmail, includeRate }) => {
-  const model = req.query.model === 'CPA' ? 'CPA' : 'CPL';
+  const model = req.query.model === 'FLAT' ? 'FLAT' : 'PERCENT';
   const page  = Math.max(1, parseInt(req.query.page) || 1);
   const limit = Math.min(500, parseInt(req.query.limit) || 50);
 
   const configs = await getVendorPayoutConfigs();
-  const cpaNames = [];
-  for (const [name, c] of configs) if (c.model === 'CPA') cpaNames.push(name);
+  const flatNames = [];
+  for (const [name, c] of configs) if (c.model === 'FLAT') flatNames.push(name);
 
   // Keep only vendors on this payout model. Vendor names with no option (renamed /
-  // removed) count as CPL, matching how they were always treated before.
+  // removed) count as PERCENT, matching how they were always treated before.
   const filter = buildPaymentFilter(req.query, vendorMatch, dateMode, model);
   filter.$and = [
     ...(filter.$and || []),
-    { leadVendor: model === 'CPA' ? { $in: cpaNames } : { $nin: cpaNames } },
+    { leadVendor: model === 'FLAT' ? { $in: flatNames } : { $nin: flatNames } },
   ];
 
-  const cfgOf = (vendor) => configs.get(vendor) || { model: 'CPL', percentage: DEFAULT_REVENUE_PERCENTAGE, cpaRate: 0 };
+  const cfgOf = (vendor) => configs.get(vendor) || { model: 'PERCENT', percentage: DEFAULT_REVENUE_PERCENTAGE, flatRate: 0 };
   const percentageOf = (vendor) => cfgOf(vendor).percentage;
 
-  if (model === 'CPA') {
+  if (model === 'FLAT') {
     const projection = {
       name: 1, phone: 1, leadId: 1, leadVendor: 1, createdAt: 1,
       conversionValue: 1, totalDebtAmount: 1,
       callDuration: 1, // select:false in the schema — requested explicitly
       ...(includeEmail ? { email: 1 } : {}),
     };
-    const qualifies = (d) => Number.isFinite(Number(d)) && d !== null && Number(d) > CPA_MIN_CALL_SECONDS;
+    const qualifies = (d) => Number.isFinite(Number(d)) && d !== null && Number(d) > FLAT_MIN_CALL_SECONDS;
 
     const [total, leads, groupAgg] = await Promise.all([
       Lead.countDocuments(filter),
@@ -332,19 +332,19 @@ const listPaymentSales = async (req, res, { vendorMatch, dateMode, includeEmail,
           _id: '$leadVendor',
           count: { $sum: 1 },
           enrolledDebt: { $sum: enrolledDebtExpr },
-          qualified: { $sum: { $cond: [{ $gt: [{ $ifNull: ['$callDuration', 0] }, CPA_MIN_CALL_SECONDS] }, 1, 0] } },
+          qualified: { $sum: { $cond: [{ $gt: [{ $ifNull: ['$callDuration', 0] }, FLAT_MIN_CALL_SECONDS] }, 1, 0] } },
         } },
       ]),
     ]);
 
     const data = leads.map(({ conversionValue, totalDebtAmount, callDuration, ...rest }) => {
-      const rate = cfgOf(rest.leadVendor).cpaRate;
+      const rate = cfgOf(rest.leadVendor).flatRate;
       return {
         ...rest,
         enrolledDebt: enrolledDebtOf({ conversionValue, totalDebtAmount }),
         revenue: qualifies(callDuration) ? round2(rate) : 0,
         // call length / rate are for the main org admin's editor only
-        ...(includeRate ? { callDuration: callDuration === undefined || callDuration === null ? null : callDuration, cpaRate: rate } : {}),
+        ...(includeRate ? { callDuration: callDuration === undefined || callDuration === null ? null : callDuration, flatRate: rate } : {}),
       };
     });
 
@@ -353,7 +353,7 @@ const listPaymentSales = async (req, res, { vendorMatch, dateMode, includeEmail,
     let qualifiedCount = 0;
     for (const g of groupAgg) {
       totalEnrolledDebt += Number(g.enrolledDebt) || 0;
-      totalRevenue += (Number(g.qualified) || 0) * cfgOf(g._id).cpaRate;
+      totalRevenue += (Number(g.qualified) || 0) * cfgOf(g._id).flatRate;
       qualifiedCount += Number(g.qualified) || 0;
     }
 
@@ -367,7 +367,7 @@ const listPaymentSales = async (req, res, { vendorMatch, dateMode, includeEmail,
       totalEnrolledDebt: round2(totalEnrolledDebt),
       totalRevenue: round2(totalRevenue),
       statusBreakdown: {},
-      ...(includeRate ? { qualifiedCount, cpaMinCallSeconds: CPA_MIN_CALL_SECONDS } : {}),
+      ...(includeRate ? { qualifiedCount, flatMinCallSeconds: FLAT_MIN_CALL_SECONDS } : {}),
     });
   }
 
@@ -453,8 +453,8 @@ router.get(
           totalEnrolledDebt: 0, totalRevenue: 0, statusBreakdown: {},
         });
       }
-      // CPA rows have no draft dates, so their date filter runs on the created date.
-      const dateMode = req.query.model === 'CPA' ? 'created' : 'draft';
+      // FLAT rows have no draft dates, so their date filter runs on the created date.
+      const dateMode = req.query.model === 'FLAT' ? 'created' : 'draft';
       await listPaymentSales(req, res, { vendorMatch: { $in: allowedVendors }, dateMode, includeEmail: false });
     } catch (err) {
       console.error('[MultiVendor] payment status list error:', err);
@@ -491,7 +491,7 @@ router.get('/payment-status/admin/vendors', protect, requirePaymentAdmin, async 
     const sorted = names.filter(Boolean).sort((a, b) => a.localeCompare(b));
     const configs = await getVendorPayoutConfigs();
     const vendorModels = {};
-    for (const v of sorted) vendorModels[v] = configs.has(v) ? configs.get(v).model : 'CPL';
+    for (const v of sorted) vendorModels[v] = configs.has(v) ? configs.get(v).model : 'PERCENT';
     res.json({ success: true, data: sorted, vendorModels });
   } catch (err) {
     console.error('[MultiVendor] payment vendors error:', err);
@@ -538,7 +538,7 @@ router.patch('/payment-status/:id', protect, requirePaymentAdmin, async (req, re
         set[field] = parsed;
       }
     }
-    // Call length (seconds) for CPA vendors' leads; null / '' clears it.
+    // Call length (seconds) for FLAT-rate vendors' leads; null / '' clears it.
     let clearCallDuration = false;
     const touchesPayment = Object.keys(set).length > 0; // status / type / draft dates
     if (body.callDuration !== undefined) {

@@ -9,28 +9,31 @@ const { protect } = require('../middleware/auth');
 const handleValidationErrors = require('../middleware/validation');
 const {
   DEFAULT_REVENUE_PERCENTAGE,
-  CPA_MIN_CALL_SECONDS,
+  FLAT_MIN_CALL_SECONDS,
+  MODEL_LABELS,
   isValidPercentage,
-  isValidCpaRate
+  isValidFlatRate
 } = require('../utils/vendorRevenue');
 
-const PAYMENT_MODELS = ['CPL', 'CPA'];
+const PAYMENT_MODELS = ['PERCENT', 'FLAT'];
 
-// Validators shared by create + update. cpaRate: a number >= 0, or null/'' to clear.
+// Validators shared by create + update. flatRate: a number >= 0, or null/'' to clear.
 const paymentModelValidator = body('paymentModel')
   .optional()
   .custom((v) => {
-    if (!PAYMENT_MODELS.includes(v)) throw new Error('paymentModel must be CPL or CPA');
+    if (!PAYMENT_MODELS.includes(v)) throw new Error('paymentModel must be PERCENT or FLAT');
     return true;
   });
-const cpaRateValidator = body('cpaRate')
+const flatRateValidator = body('flatRate')
   .optional({ nullable: true, checkFalsy: false })
   .custom((v) => {
     if (v === null || v === '') return true;
-    if (typeof v !== 'number' && typeof v !== 'string') throw new Error('cpaRate must be a number');
-    if (!isValidCpaRate(Number(v))) throw new Error('cpaRate must be a number between 0 and 1,000,000');
+    if (typeof v !== 'number' && typeof v !== 'string') throw new Error('flatRate must be a number');
+    if (!isValidFlatRate(Number(v))) throw new Error('flatRate must be a number between 0 and 1,000,000');
     return true;
   });
+
+const flatRateRequiredMessage = `A ${MODEL_LABELS.FLAT} rate is required for ${MODEL_LABELS.FLAT} lead vendors`;
 
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
 
@@ -75,14 +78,14 @@ router.get('/', protect, async (req, res) => {
     // Revenue percentages are commercial data: only the main org admin /
     // superadmin ever receive them (this list is readable by every logged-in user).
     const query = LeadVendorOption.find(filter).sort({ name: 1 });
-    if (!isPrivileged) query.select('-revenuePercentage -paymentModel -cpaRate');
+    if (!isPrivileged) query.select('-revenuePercentage -paymentModel -flatRate');
     const options = await query.lean();
     res.json({
       success: true,
-      // entries created before paymentModel existed have no value => CPL
-      data: isPrivileged ? options.map((o) => ({ ...o, paymentModel: o.paymentModel === 'CPA' ? 'CPA' : 'CPL' })) : options,
+      // entries created before paymentModel existed have no value => PERCENT
+      data: isPrivileged ? options.map((o) => ({ ...o, paymentModel: o.paymentModel === 'FLAT' ? 'FLAT' : 'PERCENT' })) : options,
       ...(isPrivileged
-        ? { defaultRevenuePercentage: DEFAULT_REVENUE_PERCENTAGE, cpaMinCallSeconds: CPA_MIN_CALL_SECONDS }
+        ? { defaultRevenuePercentage: DEFAULT_REVENUE_PERCENTAGE, flatMinCallSeconds: FLAT_MIN_CALL_SECONDS }
         : {})
     });
   } catch (err) {
@@ -104,16 +107,16 @@ router.post(
       .isLength({ min: 1, max: 100 })
       .withMessage('Name must be between 1 and 100 characters'),
     paymentModelValidator,
-    cpaRateValidator
+    flatRateValidator
   ],
   handleValidationErrors,
   async (req, res) => {
     try {
       const name = req.body.name.trim();
-      const paymentModel = req.body.paymentModel === 'CPA' ? 'CPA' : 'CPL';
-      const hasRate = req.body.cpaRate !== undefined && req.body.cpaRate !== null && req.body.cpaRate !== '';
-      if (paymentModel === 'CPA' && !hasRate) {
-        return res.status(400).json({ success: false, message: 'A CPA rate is required for CPA lead vendors' });
+      const paymentModel = req.body.paymentModel === 'FLAT' ? 'FLAT' : 'PERCENT';
+      const hasRate = req.body.flatRate !== undefined && req.body.flatRate !== null && req.body.flatRate !== '';
+      if (paymentModel === 'FLAT' && !hasRate) {
+        return res.status(400).json({ success: false, message: flatRateRequiredMessage });
       }
       const existing = await LeadVendorOption.findOne({ name: { $regex: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') } });
       if (existing) {
@@ -122,7 +125,7 @@ router.post(
       const option = await LeadVendorOption.create({
         name,
         paymentModel,
-        ...(paymentModel === 'CPA' ? { cpaRate: round2(req.body.cpaRate) } : {}),
+        ...(paymentModel === 'FLAT' ? { flatRate: round2(req.body.flatRate) } : {}),
         createdBy: req.user._id
       });
       res.status(201).json({ success: true, message: 'Lead vendor option created', data: option });
@@ -154,7 +157,7 @@ router.patch(
         return true;
       }),
     paymentModelValidator,
-    cpaRateValidator
+    flatRateValidator
   ],
   handleValidationErrors,
   async (req, res) => {
@@ -185,14 +188,14 @@ router.patch(
       if (req.body.paymentModel !== undefined) {
         option.paymentModel = req.body.paymentModel;
       }
-      if (req.body.cpaRate !== undefined) {
-        const v = req.body.cpaRate;
-        option.cpaRate = (v === null || v === '') ? undefined : round2(v);
+      if (req.body.flatRate !== undefined) {
+        const v = req.body.flatRate;
+        option.flatRate = (v === null || v === '') ? undefined : round2(v);
       }
-      // A CPA vendor can't exist without a rate (it would silently pay $0).
-      // The stored rate is kept when switching back to CPL so it isn't lost.
-      if (option.paymentModel === 'CPA' && !isValidCpaRate(option.cpaRate)) {
-        return res.status(400).json({ success: false, message: 'A CPA rate is required for CPA lead vendors' });
+      // A FLAT vendor can't exist without a rate (it would silently pay $0).
+      // The stored rate is kept when switching back to PERCENT so it isn't lost.
+      if (option.paymentModel === 'FLAT' && !isValidFlatRate(option.flatRate)) {
+        return res.status(400).json({ success: false, message: flatRateRequiredMessage });
       }
       await option.save();
       res.json({ success: true, message: 'Lead vendor option updated', data: option });
@@ -207,7 +210,7 @@ router.patch(
 // DELETE /api/lead-vendor-options/:id — permanently remove an option
 // Refused while any lead is tagged with the name or any Multi Vendor Admin
 // still has it in scope: deleting would drop the vendor's payout settings
-// (CPL % / CPA rate) and silently change what historic sales are worth.
+// (revenue % / flat rate) and silently change what historic sales are worth.
 // Those vendors should be retired instead.
 // ─────────────────────────────────────────────────────────────────
 router.delete('/:id', protect, requireMainOrgAdmin, async (req, res) => {

@@ -6,10 +6,16 @@ const DEFAULT_REVENUE_PERCENTAGE = 3;
 
 const isValidPercentage = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 100;
 
-// CPA vendors are only paid for a call that lasted MORE than this many seconds.
-const CPA_MIN_CALL_SECONDS = 180;
+// Display names for the two payout models. Data and API values stay PERCENT / FLAT;
+// only these labels (and the matching ones in the client) are user-facing.
+//   PERCENT - % of enrolled debt     -> "CPA"
+//   FLAT    - fixed rate per qualifying call -> "CPL"
+const MODEL_LABELS = { PERCENT: 'CPA', FLAT: 'CPL' };
 
-const isValidCpaRate = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1000000;
+// FLAT vendors are only paid for a call that lasted MORE than this many seconds.
+const FLAT_MIN_CALL_SECONDS = 180;
+
+const isValidFlatRate = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1000000;
 
 // Map of lead vendor name -> revenue percentage. Vendors missing from the map
 // (never configured, or tagged with a name that no longer exists) use the default.
@@ -22,17 +28,17 @@ async function getRevenuePercentages() {
   return map;
 }
 
-// Map of lead vendor name -> { model: 'CPL' | 'CPA', percentage, cpaRate }.
+// Map of lead vendor name -> { model: 'PERCENT' | 'FLAT', percentage, flatRate }.
 // Names missing from the map (never configured, or renamed/removed) are treated
-// as CPL at the default percentage by callers.
+// as PERCENT at the default percentage by callers.
 async function getVendorPayoutConfigs() {
-  const options = await LeadVendorOption.find({}).select('name revenuePercentage paymentModel cpaRate').lean();
+  const options = await LeadVendorOption.find({}).select('name revenuePercentage paymentModel flatRate').lean();
   const map = new Map();
   for (const o of options) {
     map.set(o.name, {
-      model: o.paymentModel === 'CPA' ? 'CPA' : 'CPL',
+      model: o.paymentModel === 'FLAT' ? 'FLAT' : 'PERCENT',
       percentage: isValidPercentage(o.revenuePercentage) ? o.revenuePercentage : DEFAULT_REVENUE_PERCENTAGE,
-      cpaRate: isValidCpaRate(o.cpaRate) ? o.cpaRate : 0,
+      flatRate: isValidFlatRate(o.flatRate) ? o.flatRate : 0,
     });
   }
   return map;
@@ -40,9 +46,10 @@ async function getVendorPayoutConfigs() {
 
 module.exports = {
   DEFAULT_REVENUE_PERCENTAGE,
-  CPA_MIN_CALL_SECONDS,
+  FLAT_MIN_CALL_SECONDS,
+  MODEL_LABELS,
   isValidPercentage,
-  isValidCpaRate,
+  isValidFlatRate,
   getRevenuePercentages,
   getVendorPayoutConfigs,
 };

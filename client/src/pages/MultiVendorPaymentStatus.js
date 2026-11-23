@@ -13,8 +13,8 @@ import { formatEasternTimeForDisplay } from '../utils/dateUtils';
 // download/export here.
 //
 // Lead vendors are paid one of two ways (chosen by the main org admin):
-//   CPL — revenue is a % of enrolled debt; full view with payment status/type/draft dates.
-//   CPA — a fixed rate, only for sales whose call ran past the limit. This view shows just
+//   CPA (PERCENT) — revenue is a % of enrolled debt; full view with payment status/type/draft dates.
+//   CPL (FLAT)    — a fixed rate, only for sales whose call ran past the limit. This view shows just
 //         name, phone, lead ID, enrolled debt, created at, lead vendor and revenue.
 // An account whose vendors use both gets a switch between the two views.
 
@@ -49,7 +49,7 @@ const formatUtcDate = (d) => {
 const inputCls = 'border border-slate-200 text-sm rounded-lg px-3 py-2 text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-400';
 const labelCls = 'text-xs font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-1';
 
-const MODEL_LABELS = { CPL: 'CPL Vendors', CPA: 'CPA Vendors' };
+const MODEL_LABELS = { PERCENT: 'CPA Vendors', FLAT: 'CPL Vendors' };
 
 const MultiVendorPaymentStatus = () => {
   const { user } = useAuth();
@@ -57,7 +57,7 @@ const MultiVendorPaymentStatus = () => {
   const [subVendors, setSubVendors] = useState([]);
   const [vendorModels, setVendorModels] = useState({});
   const [ready, setReady] = useState(false); // vendor list loaded -> we know which view to open first
-  const [model, setModel] = useState('CPL');
+  const [model, setModel] = useState('PERCENT');
   const [vendor, setVendor] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -82,19 +82,19 @@ const MultiVendorPaymentStatus = () => {
         const models = res.data.vendorModels || {};
         setSubVendors(names);
         setVendorModels(models);
-        // open on CPL when the account has any CPL vendor, otherwise on CPA
-        const hasCpl = names.some((n) => models[n] !== 'CPA');
-        const hasCpa = names.some((n) => models[n] === 'CPA');
-        setModel(!hasCpl && hasCpa ? 'CPA' : 'CPL');
+        // open on the % view (CPA) when the account has any such vendor, otherwise on the flat-rate view (CPL)
+        const hasPercent = names.some((n) => models[n] !== 'FLAT');
+        const hasFlat = names.some((n) => models[n] === 'FLAT');
+        setModel(!hasPercent && hasFlat ? 'FLAT' : 'PERCENT');
       })
       .catch(() => {})
       .finally(() => setReady(true));
   }, []);
 
-  const modelOf = (name) => (vendorModels[name] === 'CPA' ? 'CPA' : 'CPL');
-  const hasBothModels = subVendors.some((n) => modelOf(n) === 'CPL') && subVendors.some((n) => modelOf(n) === 'CPA');
+  const modelOf = (name) => (vendorModels[name] === 'FLAT' ? 'FLAT' : 'PERCENT');
+  const hasBothModels = subVendors.some((n) => modelOf(n) === 'PERCENT') && subVendors.some((n) => modelOf(n) === 'FLAT');
   const modelVendors = subVendors.filter((n) => modelOf(n) === model);
-  const isCpa = model === 'CPA';
+  const isFlat = model === 'FLAT';
 
   const switchModel = (next) => {
     if (next === model) return;
@@ -104,7 +104,7 @@ const MultiVendorPaymentStatus = () => {
   };
 
   const fetchRecords = useCallback(async () => {
-    if (!ready) return; // wait until we know which view (CPL / CPA) to load
+    if (!ready) return; // wait until we know which view (CPA / CPL) to load
     const myReq = ++reqId.current;
     setLoading(true);
     try {
@@ -113,7 +113,7 @@ const MultiVendorPaymentStatus = () => {
       if (search)                 params.search = search;
       if (startDate)              params.startDate = startDate;
       if (endDate)                params.endDate = endDate;
-      if (!isCpa && paymentFilter !== '') params.paymentStatusFilter = paymentFilter;
+      if (!isFlat && paymentFilter !== '') params.paymentStatusFilter = paymentFilter;
 
       const res = await axios.get('/api/multivendor/payment-status/sales', { params });
       if (myReq !== reqId.current) return; // a newer request superseded this one
@@ -129,7 +129,7 @@ const MultiVendorPaymentStatus = () => {
     } finally {
       if (myReq === reqId.current) setLoading(false);
     }
-  }, [ready, page, vendor, search, startDate, endDate, paymentFilter, model, isCpa]);
+  }, [ready, page, vendor, search, startDate, endDate, paymentFilter, model, isFlat]);
 
   useEffect(() => { fetchRecords(); }, [fetchRecords]);
 
@@ -178,10 +178,10 @@ const MultiVendorPaymentStatus = () => {
       </div>
 
       <div className="px-6 py-6 space-y-5">
-        {/* CPL / CPA switch — only when the account has vendors of both kinds */}
+        {/* CPA / CPL switch — only when the account has vendors of both kinds */}
         {hasBothModels && (
           <div className="flex gap-2" role="tablist" aria-label="Vendor payment type">
-            {['CPL', 'CPA'].map((key) => (
+            {['PERCENT', 'FLAT'].map((key) => (
               <button
                 key={key}
                 role="tab"
@@ -204,11 +204,11 @@ const MultiVendorPaymentStatus = () => {
         <div className="bg-white rounded-xl shadow-sm border border-slate-100 p-5">
           <div className="flex flex-wrap gap-3 items-end">
             <div className="flex flex-col gap-1">
-              <label className={labelCls}><Calendar size={11} /> {isCpa ? 'Created From' : 'Draft Date From'}</label>
+              <label className={labelCls}><Calendar size={11} /> {isFlat ? 'Created From' : 'Draft Date From'}</label>
               <input type="date" value={startDate} onChange={(e) => { setStartDate(e.target.value); setPage(1); }} className={inputCls} />
             </div>
             <div className="flex flex-col gap-1">
-              <label className={labelCls}>{isCpa ? 'Created To' : 'Draft Date To'}</label>
+              <label className={labelCls}>{isFlat ? 'Created To' : 'Draft Date To'}</label>
               <input type="date" value={endDate} onChange={(e) => { setEndDate(e.target.value); setPage(1); }} className={inputCls} />
             </div>
             {modelVendors.length > 1 && (
@@ -220,7 +220,7 @@ const MultiVendorPaymentStatus = () => {
                 </select>
               </div>
             )}
-            {!isCpa && (
+            {!isFlat && (
               <div className="flex flex-col gap-1 min-w-[160px]">
                 <label className={labelCls}><CreditCard size={11} /> Payment Status</label>
                 <select value={paymentFilter} onChange={(e) => { setPaymentFilter(e.target.value); setPage(1); }} className={inputCls}>
@@ -239,7 +239,7 @@ const MultiVendorPaymentStatus = () => {
               <div className="flex gap-2">
                 <input
                   type="text"
-                  placeholder={isCpa ? 'Name, phone, lead ID…' : 'Name, phone, lead ID, status…'}
+                  placeholder={isFlat ? 'Name, phone, lead ID…' : 'Name, phone, lead ID, status…'}
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') applySearch(); }}
@@ -273,7 +273,7 @@ const MultiVendorPaymentStatus = () => {
                   <p className="text-xs text-slate-400">{total} SALE records</p>
                 </div>
               </div>
-              {isCpa && (
+              {isFlat && (
                 <div className="bg-white rounded-xl shadow-sm border border-slate-100 p-4 flex items-center gap-4 max-w-md">
                   <div className="p-2.5 bg-gradient-to-br from-violet-500 to-indigo-600 rounded-lg shadow">
                     <CreditCard size={18} className="text-white" />
@@ -287,7 +287,7 @@ const MultiVendorPaymentStatus = () => {
               )}
             </div>
 
-            {!isCpa && activeStatuses.length > 0 && (
+            {!isFlat && activeStatuses.length > 0 && (
               <div>
                 <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2 px-1">Revenue by Payment Status</p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -348,7 +348,7 @@ const MultiVendorPaymentStatus = () => {
                 {startDate || endDate || vendor || search || paymentFilter ? 'Try adjusting your filters' : 'No sales tagged to your vendors yet'}
               </p>
             </div>
-          ) : isCpa ? (
+          ) : isFlat ? (
             <div className="overflow-x-auto">
               <table className="min-w-full text-sm border-collapse">
                 <thead>

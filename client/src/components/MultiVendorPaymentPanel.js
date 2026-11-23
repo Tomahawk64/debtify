@@ -10,8 +10,8 @@ import { formatEasternTimeForDisplay } from '../utils/dateUtils';
 // Admin (main org) editor for Multi Vendor SALE-lead payment status. Mirrors the
 // Data Vendor panel in PaymentStatus.js; vendors are identified by Lead Vendor name.
 // Two views, by how the vendor is paid (set in Manage Lead Vendors):
-//   CPL - % of enrolled debt, with payment status / type / draft dates (the original view).
-//   CPA - a fixed rate per sale whose call ran past the limit; the admin types in the
+//   CPA (PERCENT) - % of enrolled debt, with payment status / type / draft dates (the original view).
+//   CPL (FLAT)    - a fixed rate per sale whose call ran past the limit; the admin types in the
 //         call duration here and the revenue follows.
 
 const STATUS_OPTIONS = ['', 'Cleared', 'Pending', 'NSF', 'Cancellation', 'Refunded'];
@@ -99,12 +99,12 @@ function CallDurationInput({ value, disabled, onCommit }) {
 }
 
 const MODEL_TABS = [
-  { key: 'CPL', label: 'CPL Vendors' },
-  { key: 'CPA', label: 'CPA Vendors' },
+  { key: 'PERCENT', label: 'CPA Vendors' },
+  { key: 'FLAT', label: 'CPL Vendors' },
 ];
 
 export default function MultiVendorPaymentPanel() {
-  const [model, setModel] = useState('CPL');
+  const [model, setModel] = useState('PERCENT');
   const [vendors, setVendors] = useState([]);
   const [vendorModels, setVendorModels] = useState({});
   const [vendorLoading, setVendorLoading] = useState(true);
@@ -145,7 +145,7 @@ export default function MultiVendorPaymentPanel() {
       if (search)                     params.search = search;
       if (startDate)                  params.startDate = startDate;
       if (endDate)                    params.endDate = endDate;
-      if (model === 'CPL' && paymentStatusFilter !== '') params.paymentStatusFilter = paymentStatusFilter;
+      if (model === 'PERCENT' && paymentStatusFilter !== '') params.paymentStatusFilter = paymentStatusFilter;
 
       const res = await axios.get('/api/multivendor/payment-status/admin/sales', { params });
       if (myReq !== reqId.current) return; // a newer request superseded this one
@@ -154,7 +154,7 @@ export default function MultiVendorPaymentPanel() {
       setTotalEnrolledDebt(res.data.totalEnrolledDebt || 0);
       setTotalRevenue(res.data.totalRevenue || 0);
       setQualifiedCount(res.data.qualifiedCount || 0);
-      if (typeof res.data.cpaMinCallSeconds === 'number') setMinSeconds(res.data.cpaMinCallSeconds);
+      if (typeof res.data.flatMinCallSeconds === 'number') setMinSeconds(res.data.flatMinCallSeconds);
     } catch (err) {
       if (myReq !== reqId.current) return;
       setRecords([]); setTotal(0); setTotalEnrolledDebt(0); setTotalRevenue(0); setQualifiedCount(0);
@@ -190,7 +190,7 @@ export default function MultiVendorPaymentPanel() {
     }
   };
 
-  // CPA: save the call length, then re-pull the list so revenue and the totals are the server's numbers.
+  // CPL: save the call length, then re-pull the list so revenue and the totals are the server's numbers.
   const handleDurationCommit = async (record, text) => {
     const t = String(text).trim();
     if (t !== '' && !/^\d+$/.test(t)) {
@@ -215,15 +215,15 @@ export default function MultiVendorPaymentPanel() {
     setPage(1);
   };
 
-  const modelVendors = vendors.filter((v) => (vendorModels[v] === 'CPA' ? 'CPA' : 'CPL') === model);
-  const isCpa = model === 'CPA';
+  const modelVendors = vendors.filter((v) => (vendorModels[v] === 'FLAT' ? 'FLAT' : 'PERCENT') === model);
+  const isFlat = model === 'FLAT';
 
   const totalPages = Math.ceil(total / LIMIT);
   const th = 'px-4 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider';
 
   return (
     <div>
-      {/* Payment model: how the vendor is paid (CPL % of debt, or CPA fixed rate per qualifying call) */}
+      {/* Payment model: how the vendor is paid (CPA = % of debt, or CPL = fixed rate per qualifying call) */}
       <div className="flex gap-2 mb-4" role="tablist" aria-label="Vendor payment type">
         {MODEL_TABS.map(({ key, label }) => (
           <button
@@ -241,9 +241,9 @@ export default function MultiVendorPaymentPanel() {
           </button>
         ))}
       </div>
-      {isCpa && (
+      {isFlat && (
         <p className="text-xs text-slate-400 mb-4">
-          CPA vendors earn their fixed rate for each SALE lead whose call lasted more than {minSeconds} seconds.
+          CPL vendors earn their fixed rate for each SALE lead whose call lasted more than {minSeconds} seconds.
           Enter the call duration for each lead below; revenue updates automatically.
         </p>
       )}
@@ -276,7 +276,7 @@ export default function MultiVendorPaymentPanel() {
             <input type="date" value={endDate} onChange={(e) => { setEndDate(e.target.value); setPage(1); }} className={selectCls} />
           </div>
 
-          {!isCpa && (
+          {!isFlat && (
             <div className="flex flex-col gap-1 min-w-[160px]">
               <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1">
                 <CreditCard size={11} /> Payment Status
@@ -300,7 +300,7 @@ export default function MultiVendorPaymentPanel() {
             <div className="flex gap-2">
               <input
                 type="text"
-                placeholder={isCpa ? 'Name, phone, lead ID, vendor…' : 'Name, phone, lead ID, vendor, status…'}
+                placeholder={isFlat ? 'Name, phone, lead ID, vendor…' : 'Name, phone, lead ID, vendor, status…'}
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 className="flex-1 bg-primary-800 border border-primary-700 text-white text-sm rounded-lg px-3 py-2 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -337,13 +337,13 @@ export default function MultiVendorPaymentPanel() {
           </div>
           <div className="bg-primary-900/60 backdrop-blur border border-emerald-700/40 rounded-xl p-4 flex items-center gap-4 shadow">
             <div className="p-2.5 bg-gradient-to-br from-violet-500 to-indigo-600 rounded-lg shadow">
-              {isCpa ? <PhoneCall size={18} className="text-white" /> : <CreditCard size={18} className="text-white" />}
+              {isFlat ? <PhoneCall size={18} className="text-white" /> : <CreditCard size={18} className="text-white" />}
             </div>
             <div>
               <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Total Revenue</p>
               <p className="text-xl font-bold text-emerald-400">{money(totalRevenue)}</p>
               <p className="text-xs text-slate-500">
-                {isCpa
+                {isFlat
                   ? `${qualifiedCount} call${qualifiedCount === 1 ? '' : 's'} over ${minSeconds}s`
                   : 'Across all matching records'}
               </p>
@@ -384,10 +384,10 @@ export default function MultiVendorPaymentPanel() {
           <div className="flex flex-col items-center justify-center py-24 gap-3">
             <CreditCard size={40} className="text-slate-600" />
             <p className="text-slate-500 text-sm">
-              {isCpa && modelVendors.length === 0 ? 'No CPA lead vendors have SALE leads yet' : 'No SALE records found'}
+              {isFlat && modelVendors.length === 0 ? 'No CPL lead vendors have SALE leads yet' : 'No SALE records found'}
             </p>
           </div>
-        ) : isCpa ? (
+        ) : isFlat ? (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
@@ -441,8 +441,8 @@ export default function MultiVendorPaymentPanel() {
                         {rec.revenue > 0
                           ? <span className="text-violet-400 font-semibold">{money(rec.revenue)}</span>
                           : <span className="text-slate-500">—</span>}
-                        {rec.cpaRate !== undefined && (
-                          <div className="text-[10px] text-slate-500 whitespace-nowrap">rate {money(rec.cpaRate)}</div>
+                        {rec.flatRate !== undefined && (
+                          <div className="text-[10px] text-slate-500 whitespace-nowrap">rate {money(rec.flatRate)}</div>
                         )}
                       </td>
                     </tr>

@@ -15,6 +15,7 @@ const path = require('path');
 require('dotenv').config();
 
 const { formatEasternTime, getEasternNow, getEasternStartOfDay } = require('./utils/timeFilters');
+const { runStartupMigrations } = require('./utils/migrations');
 const cron = require('node-cron');
 const SocketOptimizer = require('./utils/socketOptimizer');
 const { pubClient, subClient, isRedisReady } = require('./utils/redisClient');
@@ -257,7 +258,17 @@ const connectDB = async () => {
 // =========================
 const PORT = process.env.PORT || 5000;
 
-connectDB().then(() => {
+connectDB().then(async () => {
+  // One-time, repeatable data migrations run before any request is served.
+  try {
+    await runStartupMigrations();
+  } catch (err) {
+    // Serving with half-migrated payout settings could mis-state vendor revenue,
+    // so in production fail loudly (the deploy shows it) instead of carrying on.
+    console.error('[Migration] FAILED:', err.message);
+    if (process.env.NODE_ENV === 'production') process.exit(1);
+  }
+
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running in ${process.env.NODE_ENV} on port ${PORT}`);
   });
