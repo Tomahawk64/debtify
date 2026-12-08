@@ -25,7 +25,7 @@ import toast from 'react-hot-toast';
 import LoadingSpinner from '../components/LoadingSpinner';
 import LeadVendorOptionsModal from '../components/LeadVendorOptionsModal';
 import AgentManagement from '../components/AgentManagement';
-import SuperUserManagement from '../components/SuperUserManagement';
+import SuperAdminUserManagement from '../components/SuperAdminUserManagement';
 import OrganizationManagement from './OrganizationManagement';
 import LeadReassignModal from '../components/LeadReassignModal';
 import AdminUploadShareModal from '../components/AdminUploadShareModal';
@@ -1101,9 +1101,11 @@ const AdminDashboard = () => {
                 </h1>
                 <p className="text-gray-600 text-xs">
                   Real-time lead management 
-                  <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
-                    Read-only
-                  </span>
+                  {!isMainOrgAdmin && (
+                    <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
+                      Read-only
+                    </span>
+                  )}
                 </p>
               </div>
             </div>
@@ -1392,9 +1394,11 @@ const AdminDashboard = () => {
                   <h3 className="text-lg font-bold text-white">Lead Management</h3>
                   <p className="text-xs text-blue-100">
                     View all leads and agent actions
-                    <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-white/20 text-white backdrop-blur-sm">
-                      Read-only
-                    </span>
+                    {!isMainOrgAdmin && (
+                      <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-white/20 text-white backdrop-blur-sm">
+                        Read-only
+                      </span>
+                    )}
                   </p>
                 </div>
               </div>
@@ -2779,7 +2783,7 @@ const AdminDashboard = () => {
           {/* Collapsible body */}
           {userMgmtOpen && (
             <div className="p-5">
-              {isMainOrgAdmin ? <SuperUserManagement /> : <AgentManagement />}
+              {isMainOrgAdmin ? <SuperAdminUserManagement title="User Management" subtitle="Manage all agents and admins - including password changes" /> : <AgentManagement />}
             </div>
           )}
         </div>

@@ -10,7 +10,10 @@ import CreateAgentModal from './CreateAgentModal';
 const ADMIN_BUCKET_ROLES = ['admin', 'restricted_admin', 'affiliate_admin', 'multivendor_admin'];
 const isAdminBucketRole = (role) => ADMIN_BUCKET_ROLES.includes(role);
 
-const SuperAdminUserManagement = () => {
+const SuperAdminUserManagement = ({
+  title = 'Super Admin User Management',
+  subtitle = 'Manage all agents and admins - including password changes'
+}) => {
   const [users, setUsers] = useState([]);
   const [organizations, setOrganizations] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -387,8 +390,8 @@ const SuperAdminUserManagement = () => {
           <div className="flex items-center">
             <Users className="text-purple-600 mr-3" size={24} />
             <div>
-              <h2 className="text-xl font-semibold text-gray-800">Super Admin User Management</h2>
-              <p className="text-sm text-gray-600">Manage all agents and admins - including password changes</p>
+              <h2 className="text-xl font-semibold text-gray-800">{title}</h2>
+              <p className="text-sm text-gray-600">{subtitle}</p>
             </div>
           </div>
           <button

@@ -22,6 +22,11 @@ const isMainOrgAdminUser = async (user) => {
   } catch { return false; }
 };
 
+// Superadmin or the main organization admin: may manage every user account (the User
+// Management screen: create / edit / password / status / delete across all organisations).
+// Superadmin accounts themselves are never reachable through these routes.
+const canManageAllUsers = async (user) => user.role === 'superadmin' || (await isMainOrgAdminUser(user));
+
 const router = express.Router();
 
 // Validation rules
@@ -275,10 +280,10 @@ router.post('/create-affiliate-admin', protect, [
     .matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/).withMessage('Password must contain at least one lowercase letter, one uppercase letter, and one number'),
 ], handleValidationErrors, async (req, res) => {
   try {
-    if (req.user.role !== 'superadmin') {
+    if (!(await canManageAllUsers(req.user))) {
       return res.status(403).json({
         success: false,
-        message: 'Only superadmin can create affiliate admin accounts'
+        message: 'Only superadmin or the main organisation admin can create affiliate admin accounts'
       });
     }
 
@@ -866,10 +871,10 @@ router.put('/users/:id', protect, [
 ], handleValidationErrors, async (req, res) => {
   try {
     // Check if user is superadmin
-    if (req.user.role !== 'superadmin') {
+    if (!(await canManageAllUsers(req.user))) {
       return res.status(403).json({
         success: false,
-        message: 'Only superadmin can update user information'
+        message: 'Only superadmin or the main organisation admin can update user information'
       });
     }
 
@@ -1052,10 +1057,10 @@ router.delete('/agents/:id', protect, async (req, res) => {
 router.get('/admins', protect, async (req, res) => {
   try {
     // Check if user is superadmin
-    if (req.user.role !== 'superadmin') {
+    if (!(await canManageAllUsers(req.user))) {
       return res.status(403).json({
         success: false,
-        message: 'Only superadmin can view admin accounts'
+        message: 'Only superadmin or the main organisation admin can view admin accounts'
       });
     }
 
@@ -1106,10 +1111,10 @@ router.get('/admins', protect, async (req, res) => {
 // @access  Private (SuperAdmin only)
 router.put('/admins/:id/status', protect, async (req, res) => {
   try {
-    if (req.user.role !== 'superadmin') {
+    if (!(await canManageAllUsers(req.user))) {
       return res.status(403).json({
         success: false,
-        message: 'Only superadmin can update admin status'
+        message: 'Only superadmin or the main organisation admin can update admin status'
       });
     }
 
@@ -1121,6 +1126,10 @@ router.put('/admins/:id/status', protect, async (req, res) => {
         success: false,
         message: 'Admin not found'
       });
+    }
+
+    if (admin._id.toString() === req.user._id.toString()) {
+      return res.status(400).json({ success: false, message: 'You cannot change your own account status' });
     }
 
     admin.isActive = isActive;
@@ -1148,10 +1157,10 @@ router.put('/admins/:id/status', protect, async (req, res) => {
 router.delete('/admins/:id', protect, async (req, res) => {
   try {
     // Check if user is superadmin
-    if (req.user.role !== 'superadmin') {
+    if (!(await canManageAllUsers(req.user))) {
       return res.status(403).json({
         success: false,
-        message: 'Only superadmin can delete admin accounts'
+        message: 'Only superadmin or the main organisation admin can delete admin accounts'
       });
     }
 
@@ -1162,6 +1171,10 @@ router.delete('/admins/:id', protect, async (req, res) => {
         success: false,
         message: 'Admin not found'
       });
+    }
+
+    if (admin._id.toString() === req.user._id.toString()) {
+      return res.status(400).json({ success: false, message: 'Cannot delete your own account' });
     }
 
     await User.findByIdAndDelete(req.params.id);
@@ -1186,8 +1199,8 @@ router.delete('/admins/:id', protect, async (req, res) => {
 // @access  Private (SuperAdmin)
 router.get('/data-vendors', protect, async (req, res) => {
   try {
-    if (req.user.role !== 'superadmin') {
-      return res.status(403).json({ success: false, message: 'SuperAdmin only' });
+    if (!(await canManageAllUsers(req.user))) {
+      return res.status(403).json({ success: false, message: 'Only superadmin or the main organisation admin can do this' });
     }
     const vendors = await User.find({ role: 'data_vendor' }).select('-password').sort({ createdAt: -1 });
     res.status(200).json({ success: true, data: vendors });
@@ -1201,8 +1214,8 @@ router.get('/data-vendors', protect, async (req, res) => {
 // @access  Private (SuperAdmin)
 router.delete('/data-vendors/:id', protect, async (req, res) => {
   try {
-    if (req.user.role !== 'superadmin') {
-      return res.status(403).json({ success: false, message: 'SuperAdmin only' });
+    if (!(await canManageAllUsers(req.user))) {
+      return res.status(403).json({ success: false, message: 'Only superadmin or the main organisation admin can do this' });
     }
     const vendor = await User.findById(req.params.id);
     if (!vendor || vendor.role !== 'data_vendor') {
@@ -1220,8 +1233,8 @@ router.delete('/data-vendors/:id', protect, async (req, res) => {
 // @access  Private (SuperAdmin)
 router.put('/data-vendors/:id/status', protect, async (req, res) => {
   try {
-    if (req.user.role !== 'superadmin') {
-      return res.status(403).json({ success: false, message: 'SuperAdmin only' });
+    if (!(await canManageAllUsers(req.user))) {
+      return res.status(403).json({ success: false, message: 'Only superadmin or the main organisation admin can do this' });
     }
     const { isActive } = req.body;
     const vendor = await User.findById(req.params.id);

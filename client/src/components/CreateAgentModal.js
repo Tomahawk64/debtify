@@ -224,7 +224,7 @@ const CreateAgentModal = ({ isOpen, onClose, onAgentCreated, organizations = [] 
               >
                 <option value="agent1">Agent 1 (Lead Generation &amp; Qualification)</option>
                 <option value="agent2">Agent 2 (Follow-up &amp; Conversion)</option>
-                {isSuperAdmin && (
+                {(isSuperAdmin || isMainOrgAdmin) && (
                   <option value="affiliate_admin">Affiliate Admin (Campaign Dashboard)</option>
                 )}
               </select>
