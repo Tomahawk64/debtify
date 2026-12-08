@@ -953,9 +953,14 @@ router.put('/users/:id', protect, [
           message: 'Select at least one lead vendor for a Multi Vendor Admin account'
         });
       }
-      const validOptions = await LeadVendorOption.find({ name: { $in: requestedVendors }, isActive: true }).select('name').lean();
+      // Vendors the account already has stay allowed even if they were retired since
+      // (the edit form hides retired ones but sends them back, and retiring a vendor
+      // must not block unrelated edits). Anything newly added must be active.
+      const alreadyAssigned = new Set(Array.isArray(targetUser.subLeadVendors) ? targetUser.subLeadVendors : []);
+      const toCheck = requestedVendors.filter(v => !alreadyAssigned.has(v));
+      const validOptions = await LeadVendorOption.find({ name: { $in: toCheck }, isActive: true }).select('name').lean();
       const validNames = new Set(validOptions.map(o => o.name));
-      const invalidVendors = requestedVendors.filter(v => !validNames.has(v));
+      const invalidVendors = toCheck.filter(v => !validNames.has(v));
       if (invalidVendors.length > 0) {
         return res.status(400).json({
           success: false,
