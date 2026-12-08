@@ -67,6 +67,14 @@ const userSchema = new mongoose.Schema({
     type: Boolean,
     default: false,
   },
+  // Only relevant for role === 'multivendor_admin'. When true this login gets the "Paid to You"
+  // column in its Payment Status (whether we have paid the vendor out for each Cleared sale), and
+  // the main org admin can mark those sales as paid. Chosen per login, in bulk, by the main org
+  // admin (Payment Status -> Vendor Paid setup). Off by default.
+  vendorPaidTracking: {
+    type: Boolean,
+    default: false,
+  },
   // Permission: whether this account can export/download leads as CSV from
   // the Multi Vendor Dashboard. Only relevant for role === 'multivendor_admin'.
   // Defaults to false — export is opt-in, granted explicitly per account.

@@ -32,7 +32,7 @@ async function getRevenuePercentages() {
 // Names missing from the map (never configured, or renamed/removed) are treated
 // as PERCENT at the default percentage by callers.
 async function getVendorPayoutConfigs() {
-  const options = await LeadVendorOption.find({}).select('name revenuePercentage paymentModel flatRate hideRevenue trackVendorPayment').lean();
+  const options = await LeadVendorOption.find({}).select('name revenuePercentage paymentModel flatRate hideRevenue').lean();
   const map = new Map();
   for (const o of options) {
     map.set(o.name, {
@@ -40,7 +40,6 @@ async function getVendorPayoutConfigs() {
       percentage: isValidPercentage(o.revenuePercentage) ? o.revenuePercentage : DEFAULT_REVENUE_PERCENTAGE,
       flatRate: isValidFlatRate(o.flatRate) ? o.flatRate : 0,
       hideRevenue: o.hideRevenue === true,
-      trackVendorPayment: o.trackVendorPayment === true,
     });
   }
   return map;

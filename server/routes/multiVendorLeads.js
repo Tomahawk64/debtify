@@ -14,6 +14,7 @@ const { query } = require('express-validator');
 const Lead = require('../models/Lead');
 const LeadVendorOption = require('../models/LeadVendorOption');
 const Organization = require('../models/Organization');
+const User = require('../models/User');
 const { protect, authorize } = require('../middleware/auth');
 const handleValidationErrors = require('../middleware/validation');
 const { formatEasternTime } = require('../utils/timeFilters');
@@ -243,6 +244,16 @@ const requirePaymentAdmin = async (req, res, next) => {
   }
 };
 
+// Lead vendor names covered by at least one ACTIVE Multi Vendor login that has "Vendor Paid"
+// switched on. The marker lives on the lead, so it is available for exactly these vendors.
+const getTrackedVendorNames = async () => {
+  const accounts = await User.find({ role: 'multivendor_admin', vendorPaidTracking: true, isActive: { $ne: false } })
+    .select('subLeadVendors').lean();
+  const names = new Set();
+  for (const a of accounts) for (const v of a.subLeadVendors || []) names.add(v);
+  return names;
+};
+
 const paymentListValidation = [
   ...dateQueryValidation,
   query('paymentStatusFilter')
@@ -311,8 +322,7 @@ const listPaymentSales = async (req, res, { vendorMatch, dateMode, includeEmail,
     { leadVendor: model === 'FLAT' ? { $in: flatNames } : { $nin: flatNames } },
   ];
 
-  const cfgOf = (vendor) => configs.get(vendor) || { model: 'PERCENT', percentage: DEFAULT_REVENUE_PERCENTAGE, flatRate: 0, hideRevenue: false, trackVendorPayment: false };
-  const trackedFor = (vendor) => cfgOf(vendor).trackVendorPayment === true;
+  const cfgOf = (vendor) => configs.get(vendor) || { model: 'PERCENT', percentage: DEFAULT_REVENUE_PERCENTAGE, flatRate: 0, hideRevenue: false };
   // Vendors the main org admin switched "hide revenue" on for: their revenue is left out of
   // what a Multi Vendor Admin receives (rows, totals, breakdown). The admin view never hides.
   const hiddenFor = (vendor) => !includeRate && cfgOf(vendor).hideRevenue === true;
@@ -398,15 +408,21 @@ const listPaymentSales = async (req, res, { vendorMatch, dateMode, includeEmail,
     ]),
   ]);
 
+  // "Vendor Paid": the admin view needs to know which vendors are covered by a tracked login; a
+  // vendor login only ever gets it when ITS OWN account was switched on.
+  const trackedNames = includeRate ? await getTrackedVendorNames() : null;
+  const viewerTracked = !includeRate && req.user.role === 'multivendor_admin' && req.user.vendorPaidTracking === true;
+  const paidFields = (rest, vendorPaidAt) => (rest.paymentStatus === 'Cleared' ? { vendorPaid: !!vendorPaidAt, vendorPaidAt: vendorPaidAt || null } : {});
+
   const data = leads.map(({ conversionValue, totalDebtAmount, vendorPaidAt, ...rest }) => {
     const enrolledDebt = enrolledDebtOf({ conversionValue, totalDebtAmount });
     const pct = percentageOf(rest.leadVendor);
     return {
       ...rest,
-      // "Vendor Paid": only for vendors the main org admin switched it on for, and only on Cleared sales
-      ...(trackedFor(rest.leadVendor)
-        ? { vendorPaidTracked: true, ...(rest.paymentStatus === 'Cleared' ? { vendorPaid: !!vendorPaidAt, vendorPaidAt: vendorPaidAt || null } : {}) }
-        : {}),
+      // only on Cleared sales; admin: for vendors a tracked login covers; vendor: only if their login is tracked
+      ...(includeRate
+        ? (trackedNames.has(rest.leadVendor) ? { vendorPaidTracked: true, ...paidFields(rest, vendorPaidAt) } : {})
+        : (viewerTracked ? paidFields(rest, vendorPaidAt) : {})),
       enrolledDebt,
       ...(hiddenFor(rest.leadVendor) ? {} : { revenue: round2((enrolledDebt * pct) / 100) }),
       ...(includeRate ? { revenuePercentage: pct } : {}),
@@ -442,10 +458,8 @@ const listPaymentSales = async (req, res, { vendorMatch, dateMode, includeEmail,
     totalEnrolledDebt: round2(totalEnrolledDebt),
     totalRevenue: round2(totalRevenue),
     statusBreakdown,
-    // does the page need its "Vendor Paid" column? (vendor view: any tracked vendor in what they see)
-    vendorPaidEnabled: includeRate
-      ? [...configs.values()].some((c) => c.trackVendorPayment === true)
-      : groupAgg.some((g) => trackedFor(g._id.vendor)),
+    // does the page need its "Vendor Paid" column?
+    vendorPaidEnabled: includeRate ? trackedNames.size > 0 : viewerTracked,
     ...(includeRate ? {} : { revenueHidden: groupAgg.length > 0 && groupAgg.every((g) => hiddenFor(g._id.vendor)) }),
   });
 };
@@ -510,6 +524,56 @@ router.get('/payment-status/admin/vendors', protect, requirePaymentAdmin, async 
     res.json({ success: true, data: sorted, vendorModels });
   } catch (err) {
     console.error('[MultiVendor] payment vendors error:', err);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+// GET /api/multivendor/payment-status/admin/vendor-paid-accounts
+// Every Multi Vendor login with whether "Vendor Paid" is switched on for it (main org admin / superadmin).
+router.get('/payment-status/admin/vendor-paid-accounts', protect, requirePaymentAdmin, async (req, res) => {
+  try {
+    const accounts = await User.find({ role: 'multivendor_admin' })
+      .select('name email subLeadVendors vendorPaidTracking isActive organization')
+      .populate('organization', 'name')
+      .sort({ name: 1 })
+      .lean();
+    res.json({
+      success: true,
+      data: accounts.map((a) => ({
+        _id: a._id,
+        name: a.name,
+        email: a.email,
+        organization: (a.organization && a.organization.name) || '',
+        vendors: a.subLeadVendors || [],
+        isActive: a.isActive !== false,
+        vendorPaidTracking: a.vendorPaidTracking === true,
+      })),
+    });
+  } catch (err) {
+    console.error('[MultiVendor] vendor-paid accounts list error:', err);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+// PUT /api/multivendor/payment-status/admin/vendor-paid-accounts   body { accountIds: [...] }
+// The COMPLETE list of Multi Vendor logins that should have "Vendor Paid"; every other Multi Vendor
+// login is switched off. Marks already made are kept (just hidden) while a login is off.
+router.put('/payment-status/admin/vendor-paid-accounts', protect, requirePaymentAdmin, async (req, res) => {
+  try {
+    const ids = req.body && req.body.accountIds;
+    if (!Array.isArray(ids) || ids.length > 2000 || !ids.every((v) => typeof v === 'string' && /^[0-9a-fA-F]{24}$/.test(v))) {
+      return res.status(400).json({ success: false, message: 'accountIds must be a list of Multi Vendor login ids' });
+    }
+    const unique = [...new Set(ids)];
+    const found = await User.countDocuments({ _id: { $in: unique }, role: 'multivendor_admin' });
+    if (found !== unique.length) {
+      return res.status(400).json({ success: false, message: 'Some of the selected logins are not Multi Vendor accounts any more. Reload and try again.' });
+    }
+    await User.updateMany({ role: 'multivendor_admin', _id: { $in: unique } }, { $set: { vendorPaidTracking: true } }, { timestamps: false });
+    await User.updateMany({ role: 'multivendor_admin', _id: { $nin: unique } }, { $set: { vendorPaidTracking: false } }, { timestamps: false });
+    res.json({ success: true, message: 'Vendor Paid updated', count: unique.length });
+  } catch (err) {
+    console.error('[MultiVendor] vendor-paid accounts update error:', err);
     res.status(500).json({ success: false, message: 'Server error' });
   }
 });
@@ -600,9 +664,8 @@ router.patch('/payment-status/:id', protect, requirePaymentAdmin, async (req, re
       if (!current) {
         return res.status(404).json({ success: false, message: 'SALE lead not found' });
       }
-      const configs = await getVendorPayoutConfigs();
-      if (!(configs.get(current.leadVendor) || {}).trackVendorPayment) {
-        return res.status(400).json({ success: false, message: 'Vendor Paid tracking is not turned on for this lead vendor' });
+      if (!(await getTrackedVendorNames()).has(current.leadVendor)) {
+        return res.status(400).json({ success: false, message: 'Vendor Paid is not turned on for any Multi Vendor login covering this lead vendor' });
       }
       const finalStatus = set.paymentStatus !== undefined ? set.paymentStatus : current.paymentStatus;
       if (finalStatus !== 'Cleared') {

@@ -396,7 +396,7 @@ const leadSchema = new mongoose.Schema({
     select: false
   },
   // Set manually by the main org admin once our payout to the (multi) lead vendor for this
-  // CLEARED sale has been made. Only meaningful for vendors with trackVendorPayment on, and
+  // CLEARED sale has been made. Only meaningful when a Multi Vendor login covering the vendor has vendorPaidTracking on, and
   // cleared again if the payment status stops being Cleared. select:false like callDuration.
   vendorPaidAt: { type: Date, select: false },
   vendorPaidBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', select: false },

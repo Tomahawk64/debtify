@@ -3,12 +3,12 @@ import { X, WalletCards, Loader, Check } from 'lucide-react';
 import axios from '../utils/axios';
 import toast from 'react-hot-toast';
 
-// Main-org-admin tool: pick, in one go, the lead vendors that get "Vendor Paid" tracking.
-// For the vendors ticked here the admin can mark each CLEARED sale as paid out to the vendor
-// (Payment Status -> Multi Vendors -> CPA Vendors), and that vendor's own dashboard shows a
-// "Paid to You" column. Vendors left unticked have neither.
+// Main-org-admin tool: pick, in one go, the Multi Vendor LOGINS that get "Vendor Paid".
+// Those logins see a "Paid to You" column in their Payment Status, and the admin can mark each
+// Cleared sale of their vendors as paid out (Payment Status -> Multi Vendors -> CPA Vendors).
+// It is per login, so two logins covering the same lead vendors can differ: tick only one.
 const VendorPaidSetupModal = ({ isOpen, onClose, onSaved }) => {
-  const [options, setOptions] = useState([]);
+  const [accounts, setAccounts] = useState([]);
   const [selected, setSelected] = useState(() => new Set());
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -19,22 +19,28 @@ const VendorPaidSetupModal = ({ isOpen, onClose, onSaved }) => {
     let cancelled = false;
     setLoading(true);
     setFilter('');
-    axios.get('/api/lead-vendor-options?all=true')
+    axios.get('/api/multivendor/payment-status/admin/vendor-paid-accounts')
       .then((res) => {
         if (cancelled) return;
         const data = res.data?.data || [];
-        setOptions(data);
-        setSelected(new Set(data.filter((o) => o.trackVendorPayment === true).map((o) => o._id)));
+        setAccounts(data);
+        setSelected(new Set(data.filter((a) => a.vendorPaidTracking === true).map((a) => a._id)));
       })
-      .catch(() => { if (!cancelled) toast.error('Failed to load lead vendors'); })
+      .catch(() => { if (!cancelled) toast.error('Failed to load Multi Vendor logins'); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [isOpen]);
 
   const visible = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    return q ? options.filter((o) => o.name.toLowerCase().includes(q)) : options;
-  }, [options, filter]);
+    if (!q) return accounts;
+    return accounts.filter((a) =>
+      a.name.toLowerCase().includes(q) ||
+      (a.email || '').toLowerCase().includes(q) ||
+      (a.organization || '').toLowerCase().includes(q) ||
+      a.vendors.some((v) => v.toLowerCase().includes(q))
+    );
+  }, [accounts, filter]);
 
   const toggle = (id) => setSelected((prev) => {
     const next = new Set(prev);
@@ -42,18 +48,18 @@ const VendorPaidSetupModal = ({ isOpen, onClose, onSaved }) => {
     return next;
   });
   // "Select all" / "Clear" act on what is currently listed (so they respect the search box)
-  const selectListed = () => setSelected((prev) => new Set([...prev, ...visible.map((o) => o._id)]));
+  const selectListed = () => setSelected((prev) => new Set([...prev, ...visible.map((a) => a._id)]));
   const clearListed = () => setSelected((prev) => {
-    const hide = new Set(visible.map((o) => o._id));
+    const hide = new Set(visible.map((a) => a._id));
     return new Set([...prev].filter((id) => !hide.has(id)));
   });
 
   const save = async () => {
     setSaving(true);
     try {
-      const res = await axios.put('/api/lead-vendor-options/vendor-paid-tracking', { vendorIds: [...selected] });
+      const res = await axios.put('/api/multivendor/payment-status/admin/vendor-paid-accounts', { accountIds: [...selected] });
       if (res.data?.success) {
-        toast.success(selected.size === 0 ? 'Vendor Paid turned off for everyone' : `Vendor Paid turned on for ${selected.size} vendor${selected.size === 1 ? '' : 's'}`);
+        toast.success(selected.size === 0 ? 'Vendor Paid turned off for every login' : `Vendor Paid turned on for ${selected.size} login${selected.size === 1 ? '' : 's'}`);
         onSaved?.();
         onClose();
       }
@@ -68,15 +74,15 @@ const VendorPaidSetupModal = ({ isOpen, onClose, onSaved }) => {
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[85vh] flex flex-col">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[85vh] flex flex-col">
         <div className="flex justify-between items-center p-6 border-b border-gray-100 shrink-0">
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-gradient-to-br from-emerald-500 to-teal-600 rounded-xl">
               <WalletCards size={20} className="text-white" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-gray-900">Vendor Paid tracking</h2>
-              <p className="text-xs text-gray-500">Tick the vendors you pay out and want to mark as paid. Only they get the &quot;Paid to You&quot; column.</p>
+              <h2 className="text-lg font-bold text-gray-900">Vendor Paid — choose logins</h2>
+              <p className="text-xs text-gray-500">Only the ticked Multi Vendor logins get the &quot;Paid to You&quot; column.</p>
             </div>
           </div>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 transition-colors" aria-label="Close">
@@ -89,7 +95,7 @@ const VendorPaidSetupModal = ({ isOpen, onClose, onSaved }) => {
             type="text"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="Search vendors…"
+            placeholder="Search by name, email or lead vendor…"
             className="w-full px-3 py-2 border-2 border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-emerald-400 focus:border-transparent"
           />
           <div className="flex items-center justify-between text-xs">
@@ -105,17 +111,23 @@ const VendorPaidSetupModal = ({ isOpen, onClose, onSaved }) => {
           {loading ? (
             <div className="flex items-center justify-center py-10"><Loader size={20} className="animate-spin text-gray-400" /></div>
           ) : visible.length === 0 ? (
-            <p className="text-sm text-gray-400 text-center py-8">{options.length === 0 ? 'No lead vendors yet.' : 'No vendor matches your search.'}</p>
+            <p className="text-sm text-gray-400 text-center py-8">{accounts.length === 0 ? 'No Multi Vendor logins yet.' : 'No login matches your search.'}</p>
           ) : (
             <ul className="space-y-1.5">
-              {visible.map((o) => {
-                const on = selected.has(o._id);
+              {visible.map((a) => {
+                const on = selected.has(a._id);
                 return (
-                  <li key={o._id}>
-                    <label className={`flex items-center gap-3 px-3 py-2.5 rounded-xl border cursor-pointer transition-colors ${on ? 'border-emerald-300 bg-emerald-50' : 'border-gray-200 hover:bg-gray-50'}`}>
-                      <input type="checkbox" checked={on} onChange={() => toggle(o._id)} className="h-4 w-4 accent-emerald-600" />
-                      <span className={`text-sm font-semibold flex-1 ${o.isActive ? 'text-gray-800' : 'text-gray-400'}`}>{o.name}</span>
-                      {!o.isActive && <span className="text-[10px] font-bold text-gray-400 uppercase">retired</span>}
+                  <li key={a._id}>
+                    <label className={`flex items-start gap-3 px-3 py-2.5 rounded-xl border cursor-pointer transition-colors ${on ? 'border-emerald-300 bg-emerald-50' : 'border-gray-200 hover:bg-gray-50'}`}>
+                      <input type="checkbox" checked={on} onChange={() => toggle(a._id)} className="h-4 w-4 mt-1 accent-emerald-600" />
+                      <span className="flex-1 min-w-0">
+                        <span className={`block text-sm font-semibold ${a.isActive ? 'text-gray-800' : 'text-gray-400'}`}>
+                          {a.name}
+                          {!a.isActive && <span className="ml-2 text-[10px] font-bold text-gray-400 uppercase">inactive</span>}
+                        </span>
+                        <span className="block text-xs text-gray-500 truncate">{a.email}{a.organization ? ` · ${a.organization}` : ''}</span>
+                        <span className="block text-[11px] text-gray-400 mt-0.5">Vendors: {a.vendors.length ? a.vendors.join(', ') : '—'}</span>
+                      </span>
                     </label>
                   </li>
                 );

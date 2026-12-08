@@ -249,7 +249,7 @@ export default function MultiVendorPaymentPanel() {
       {!isFlat && (
         <button
           onClick={() => setShowVendorPaidSetup(true)}
-          title="Choose which vendors get a 'Vendor Paid' marker for Cleared sales"
+          title="Choose which Multi Vendor logins get the 'Paid to You' column for Cleared sales"
           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 transition-colors"
         >
           <WalletCards size={13} /> Vendor Paid setup
