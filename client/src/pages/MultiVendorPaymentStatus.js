@@ -71,6 +71,7 @@ const MultiVendorPaymentStatus = () => {
   const [totalEnrolledDebt, setTotalEnrolledDebt] = useState(0);
   const [statusBreakdown, setStatusBreakdown] = useState({});
   const [totalRevenue, setTotalRevenue] = useState(0);
+  const [revenueHidden, setRevenueHidden] = useState(false); // every vendor shown has revenue hidden by the main org admin
   const [loading, setLoading] = useState(true);
   const reqId = useRef(0);
 
@@ -122,9 +123,10 @@ const MultiVendorPaymentStatus = () => {
       setTotalEnrolledDebt(res.data.totalEnrolledDebt || 0);
       setStatusBreakdown(res.data.statusBreakdown || {});
       setTotalRevenue(res.data.totalRevenue || 0);
+      setRevenueHidden(res.data.revenueHidden === true);
     } catch (err) {
       if (myReq !== reqId.current) return;
-      setRecords([]); setTotal(0); setTotalEnrolledDebt(0); setStatusBreakdown({}); setTotalRevenue(0);
+      setRecords([]); setTotal(0); setTotalEnrolledDebt(0); setStatusBreakdown({}); setTotalRevenue(0); setRevenueHidden(false);
       toast.error(err.response?.data?.message || 'Failed to load payment status records');
     } finally {
       if (myReq === reqId.current) setLoading(false);
@@ -273,7 +275,7 @@ const MultiVendorPaymentStatus = () => {
                   <p className="text-xs text-slate-400">{total} SALE records</p>
                 </div>
               </div>
-              {isFlat && (
+              {isFlat && !revenueHidden && (
                 <div className="bg-white rounded-xl shadow-sm border border-slate-100 p-4 flex items-center gap-4 max-w-md">
                   <div className="p-2.5 bg-gradient-to-br from-violet-500 to-indigo-600 rounded-lg shadow">
                     <CreditCard size={18} className="text-white" />
@@ -287,7 +289,7 @@ const MultiVendorPaymentStatus = () => {
               )}
             </div>
 
-            {!isFlat && activeStatuses.length > 0 && (
+            {!isFlat && !revenueHidden && activeStatuses.length > 0 && (
               <div>
                 <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2 px-1">Revenue by Payment Status</p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -353,7 +355,7 @@ const MultiVendorPaymentStatus = () => {
               <table className="min-w-full text-sm border-collapse">
                 <thead>
                   <tr style={{ background: '#102828' }}>
-                    {['Name', 'Phone', 'Lead ID', 'Enrolled Debt', 'Created At', 'Lead Vendor', 'Revenue'].map((h) => (
+                    {['Name', 'Phone', 'Lead ID', 'Enrolled Debt', 'Created At', 'Lead Vendor', 'Revenue'].filter((h) => !(revenueHidden && h === 'Revenue')).map((h) => (
                       <th key={h} className={th} style={{ color: '#94a3b8' }}>{h}</th>
                     ))}
                   </tr>
@@ -375,11 +377,13 @@ const MultiVendorPaymentStatus = () => {
                       <td className="px-4 py-3 whitespace-nowrap">
                         <span className="inline-block px-2 py-0.5 rounded-md text-xs font-bold bg-primary-50 text-primary-700">{rec.leadVendor || '—'}</span>
                       </td>
-                      <td className="px-4 py-3">
-                        {rec.revenue > 0
-                          ? <span className="text-violet-600 font-bold text-xs">{money(rec.revenue)}</span>
-                          : <span className="text-slate-300">—</span>}
-                      </td>
+                      {!revenueHidden && (
+                        <td className="px-4 py-3">
+                          {rec.revenue > 0
+                            ? <span className="text-violet-600 font-bold text-xs">{money(rec.revenue)}</span>
+                            : <span className="text-slate-300">—</span>}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -390,7 +394,7 @@ const MultiVendorPaymentStatus = () => {
               <table className="min-w-full text-sm border-collapse">
                 <thead>
                   <tr style={{ background: '#102828' }}>
-                    {['Lead', 'Phone', 'Enrolled Debt', 'Revenue', 'Lead Vendor', 'Created At', 'Payment Status', 'Payment Type', 'Draft Date 1', 'Draft Date 2'].map((h) => (
+                    {['Lead', 'Phone', 'Enrolled Debt', 'Revenue', 'Lead Vendor', 'Created At', 'Payment Status', 'Payment Type', 'Draft Date 1', 'Draft Date 2'].filter((h) => !(revenueHidden && h === 'Revenue')).map((h) => (
                       <th key={h} className={th} style={{ color: '#94a3b8' }}>{h}</th>
                     ))}
                   </tr>
@@ -408,11 +412,13 @@ const MultiVendorPaymentStatus = () => {
                           ? <span className="text-emerald-600 font-bold text-xs">${Number(rec.enrolledDebt).toLocaleString()}</span>
                           : <span className="text-slate-300">—</span>}
                       </td>
-                      <td className="px-4 py-3">
-                        {rec.revenue > 0
-                          ? <span className="text-violet-600 font-bold text-xs">{money(rec.revenue)}</span>
-                          : <span className="text-slate-300">—</span>}
-                      </td>
+                      {!revenueHidden && (
+                        <td className="px-4 py-3">
+                          {rec.revenue > 0
+                            ? <span className="text-violet-600 font-bold text-xs">{money(rec.revenue)}</span>
+                            : <span className="text-slate-300">—</span>}
+                        </td>
+                      )}
                       <td className="px-4 py-3 whitespace-nowrap">
                         <span className="inline-block px-2 py-0.5 rounded-md text-xs font-bold bg-primary-50 text-primary-700">{rec.leadVendor || '—'}</span>
                       </td>

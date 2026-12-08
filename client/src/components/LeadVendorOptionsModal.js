@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Tags, Plus, Loader, Pencil, Check, RotateCcw, Trash2 } from 'lucide-react';
+import { X, Tags, Plus, Loader, Pencil, Check, RotateCcw, Trash2, Eye, EyeOff } from 'lucide-react';
 import axios from '../utils/axios';
 import toast from 'react-hot-toast';
 
@@ -163,6 +163,23 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
       const res = await axios.patch(`/api/lead-vendor-options/${opt._id}`, { isActive: !opt.isActive });
       if (res.data?.success) {
         toast.success(opt.isActive ? 'Retired' : 'Reactivated');
+        await fetchOptions();
+        onChanged?.();
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update');
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  // Hides (or shows again) this vendor's revenue on the Multi Vendor Payment Status page.
+  const toggleHideRevenue = async (opt) => {
+    setSavingId(opt._id);
+    try {
+      const res = await axios.patch(`/api/lead-vendor-options/${opt._id}`, { hideRevenue: opt.hideRevenue !== true });
+      if (res.data?.success) {
+        toast.success(opt.hideRevenue === true ? 'Revenue is now visible to this vendor' : 'Revenue hidden from this vendor');
         await fetchOptions();
         onChanged?.();
       }
@@ -354,6 +371,9 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
                               : `${opt.revenuePercentage}%`}
                           </span>
                         )}
+                        {opt.hideRevenue === true && (
+                          <span className="text-[11px] font-semibold text-amber-600">Revenue hidden from vendor</span>
+                        )}
                       </div>
                     )}
 
@@ -385,6 +405,15 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
                               <Pencil size={14} />
                             </button>
                           )}
+                          <button onClick={() => toggleHideRevenue(opt)} disabled={savingId === opt._id}
+                            title={opt.hideRevenue === true ? 'Revenue hidden from vendor - click to show' : 'Hide revenue from vendor'}
+                            aria-label={opt.hideRevenue === true ? `Show revenue to ${opt.name}` : `Hide revenue from ${opt.name}`}
+                            aria-pressed={opt.hideRevenue === true}
+                            className={`p-1.5 rounded-lg transition-colors disabled:opacity-50 ${
+                              opt.hideRevenue === true ? 'text-amber-600 bg-amber-50 hover:bg-amber-100' : 'text-gray-400 hover:text-gray-700 hover:bg-gray-100'
+                            }`}>
+                            {opt.hideRevenue === true ? <EyeOff size={14} /> : <Eye size={14} />}
+                          </button>
                           <button onClick={() => toggleActive(opt)} disabled={savingId === opt._id}
                             title={opt.isActive ? 'Retire (hide from new leads)' : 'Reactivate'}
                             className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-colors disabled:opacity-50 flex items-center gap-1 ${

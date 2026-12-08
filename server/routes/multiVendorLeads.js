@@ -311,7 +311,10 @@ const listPaymentSales = async (req, res, { vendorMatch, dateMode, includeEmail,
     { leadVendor: model === 'FLAT' ? { $in: flatNames } : { $nin: flatNames } },
   ];
 
-  const cfgOf = (vendor) => configs.get(vendor) || { model: 'PERCENT', percentage: DEFAULT_REVENUE_PERCENTAGE, flatRate: 0 };
+  const cfgOf = (vendor) => configs.get(vendor) || { model: 'PERCENT', percentage: DEFAULT_REVENUE_PERCENTAGE, flatRate: 0, hideRevenue: false };
+  // Vendors the main org admin switched "hide revenue" on for: their revenue is left out of
+  // what a Multi Vendor Admin receives (rows, totals, breakdown). The admin view never hides.
+  const hiddenFor = (vendor) => !includeRate && cfgOf(vendor).hideRevenue === true;
   const percentageOf = (vendor) => cfgOf(vendor).percentage;
 
   if (model === 'FLAT') {
@@ -342,7 +345,7 @@ const listPaymentSales = async (req, res, { vendorMatch, dateMode, includeEmail,
       return {
         ...rest,
         enrolledDebt: enrolledDebtOf({ conversionValue, totalDebtAmount }),
-        revenue: qualifies(callDuration) ? round2(rate) : 0,
+        ...(hiddenFor(rest.leadVendor) ? {} : { revenue: qualifies(callDuration) ? round2(rate) : 0 }),
         // call length / rate are for the main org admin's editor only
         ...(includeRate ? { callDuration: callDuration === undefined || callDuration === null ? null : callDuration, flatRate: rate } : {}),
       };
@@ -353,7 +356,7 @@ const listPaymentSales = async (req, res, { vendorMatch, dateMode, includeEmail,
     let qualifiedCount = 0;
     for (const g of groupAgg) {
       totalEnrolledDebt += Number(g.enrolledDebt) || 0;
-      totalRevenue += (Number(g.qualified) || 0) * cfgOf(g._id).flatRate;
+      if (!hiddenFor(g._id)) totalRevenue += (Number(g.qualified) || 0) * cfgOf(g._id).flatRate;
       qualifiedCount += Number(g.qualified) || 0;
     }
 
@@ -367,6 +370,7 @@ const listPaymentSales = async (req, res, { vendorMatch, dateMode, includeEmail,
       totalEnrolledDebt: round2(totalEnrolledDebt),
       totalRevenue: round2(totalRevenue),
       statusBreakdown: {},
+      ...(includeRate ? {} : { revenueHidden: groupAgg.length > 0 && groupAgg.every((g) => hiddenFor(g._id)) }),
       ...(includeRate ? { qualifiedCount, flatMinCallSeconds: FLAT_MIN_CALL_SECONDS } : {}),
     });
   }
@@ -398,7 +402,7 @@ const listPaymentSales = async (req, res, { vendorMatch, dateMode, includeEmail,
     return {
       ...rest,
       enrolledDebt,
-      revenue: round2((enrolledDebt * pct) / 100),
+      ...(hiddenFor(rest.leadVendor) ? {} : { revenue: round2((enrolledDebt * pct) / 100) }),
       ...(includeRate ? { revenuePercentage: pct } : {}),
     };
   });
@@ -409,7 +413,7 @@ const listPaymentSales = async (req, res, { vendorMatch, dateMode, includeEmail,
   for (const g of groupAgg) {
     const status = g._id.status || '';
     const enrolled = Number(g.enrolledDebt) || 0;
-    const revenue = (enrolled * percentageOf(g._id.vendor)) / 100;
+    const revenue = hiddenFor(g._id.vendor) ? 0 : (enrolled * percentageOf(g._id.vendor)) / 100;
     if (!breakdown[status]) breakdown[status] = { count: 0, enrolledDebt: 0, revenue: 0 };
     breakdown[status].count += g.count;
     breakdown[status].enrolledDebt += enrolled;
@@ -432,6 +436,7 @@ const listPaymentSales = async (req, res, { vendorMatch, dateMode, includeEmail,
     totalEnrolledDebt: round2(totalEnrolledDebt),
     totalRevenue: round2(totalRevenue),
     statusBreakdown,
+    ...(includeRate ? {} : { revenueHidden: groupAgg.length > 0 && groupAgg.every((g) => hiddenFor(g._id.vendor)) }),
   });
 };
 

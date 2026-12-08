@@ -78,12 +78,12 @@ router.get('/', protect, async (req, res) => {
     // Revenue percentages are commercial data: only the main org admin /
     // superadmin ever receive them (this list is readable by every logged-in user).
     const query = LeadVendorOption.find(filter).sort({ name: 1 });
-    if (!isPrivileged) query.select('-revenuePercentage -paymentModel -flatRate');
+    if (!isPrivileged) query.select('-revenuePercentage -paymentModel -flatRate -hideRevenue');
     const options = await query.lean();
     res.json({
       success: true,
       // entries created before paymentModel existed have no value => PERCENT
-      data: isPrivileged ? options.map((o) => ({ ...o, paymentModel: o.paymentModel === 'FLAT' ? 'FLAT' : 'PERCENT' })) : options,
+      data: isPrivileged ? options.map((o) => ({ ...o, paymentModel: o.paymentModel === 'FLAT' ? 'FLAT' : 'PERCENT', hideRevenue: o.hideRevenue === true })) : options,
       ...(isPrivileged
         ? { defaultRevenuePercentage: DEFAULT_REVENUE_PERCENTAGE, flatMinCallSeconds: FLAT_MIN_CALL_SECONDS }
         : {})
@@ -157,7 +157,13 @@ router.patch(
         return true;
       }),
     paymentModelValidator,
-    flatRateValidator
+    flatRateValidator,
+    body('hideRevenue')
+      .optional()
+      .custom((v) => {
+        if (typeof v !== 'boolean') throw new Error('hideRevenue must be true or false');
+        return true;
+      })
   ],
   handleValidationErrors,
   async (req, res) => {
@@ -179,6 +185,9 @@ router.patch(
       }
       if (req.body.isActive !== undefined) {
         option.isActive = req.body.isActive;
+      }
+      if (req.body.hideRevenue !== undefined) {
+        option.hideRevenue = req.body.hideRevenue;
       }
       if (req.body.revenuePercentage !== undefined) {
         const v = req.body.revenuePercentage;

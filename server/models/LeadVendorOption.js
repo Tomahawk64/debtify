@@ -43,6 +43,13 @@ const leadVendorOptionSchema = new mongoose.Schema({
     min: [0, 'Rate cannot be negative'],
     max: [1000000, 'Rate is too large']
   },
+  // When true, the Multi Vendor dashboard's Payment Status hides this vendor's
+  // revenue (per-lead revenue and the revenue totals). Enforced server-side in
+  // routes/multiVendorLeads.js; the main org admin always sees revenue.
+  hideRevenue: {
+    type: Boolean,
+    default: false
+  },
   createdBy: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',

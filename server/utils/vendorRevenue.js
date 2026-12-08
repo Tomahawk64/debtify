@@ -28,17 +28,18 @@ async function getRevenuePercentages() {
   return map;
 }
 
-// Map of lead vendor name -> { model: 'PERCENT' | 'FLAT', percentage, flatRate }.
+// Map of lead vendor name -> { model: 'PERCENT' | 'FLAT', percentage, flatRate, hideRevenue }.
 // Names missing from the map (never configured, or renamed/removed) are treated
 // as PERCENT at the default percentage by callers.
 async function getVendorPayoutConfigs() {
-  const options = await LeadVendorOption.find({}).select('name revenuePercentage paymentModel flatRate').lean();
+  const options = await LeadVendorOption.find({}).select('name revenuePercentage paymentModel flatRate hideRevenue').lean();
   const map = new Map();
   for (const o of options) {
     map.set(o.name, {
       model: o.paymentModel === 'FLAT' ? 'FLAT' : 'PERCENT',
       percentage: isValidPercentage(o.revenuePercentage) ? o.revenuePercentage : DEFAULT_REVENUE_PERCENTAGE,
       flatRate: isValidFlatRate(o.flatRate) ? o.flatRate : 0,
+      hideRevenue: o.hideRevenue === true,
     });
   }
   return map;
