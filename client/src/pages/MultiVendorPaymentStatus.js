@@ -71,6 +71,7 @@ const MultiVendorPaymentStatus = () => {
   const [totalEnrolledDebt, setTotalEnrolledDebt] = useState(0);
   const [statusBreakdown, setStatusBreakdown] = useState({});
   const [totalRevenue, setTotalRevenue] = useState(0);
+  const [vendorPaidEnabled, setVendorPaidEnabled] = useState(false); // at least one vendor shown has Vendor Paid tracking
   const [revenueHidden, setRevenueHidden] = useState(false); // every vendor shown has revenue hidden by the main org admin
   const [loading, setLoading] = useState(true);
   const reqId = useRef(0);
@@ -124,9 +125,10 @@ const MultiVendorPaymentStatus = () => {
       setStatusBreakdown(res.data.statusBreakdown || {});
       setTotalRevenue(res.data.totalRevenue || 0);
       setRevenueHidden(res.data.revenueHidden === true);
+      setVendorPaidEnabled(res.data.vendorPaidEnabled === true);
     } catch (err) {
       if (myReq !== reqId.current) return;
-      setRecords([]); setTotal(0); setTotalEnrolledDebt(0); setStatusBreakdown({}); setTotalRevenue(0); setRevenueHidden(false);
+      setRecords([]); setTotal(0); setTotalEnrolledDebt(0); setStatusBreakdown({}); setTotalRevenue(0); setRevenueHidden(false); setVendorPaidEnabled(false);
       toast.error(err.response?.data?.message || 'Failed to load payment status records');
     } finally {
       if (myReq === reqId.current) setLoading(false);
@@ -394,7 +396,7 @@ const MultiVendorPaymentStatus = () => {
               <table className="min-w-full text-sm border-collapse">
                 <thead>
                   <tr style={{ background: '#102828' }}>
-                    {['Lead', 'Phone', 'Enrolled Debt', 'Revenue', 'Lead Vendor', 'Created At', 'Payment Status', 'Payment Type', 'Draft Date 1', 'Draft Date 2'].filter((h) => !(revenueHidden && h === 'Revenue')).map((h) => (
+                    {['Lead', 'Phone', 'Enrolled Debt', 'Revenue', 'Lead Vendor', 'Created At', 'Payment Status', 'Paid to You', 'Payment Type', 'Draft Date 1', 'Draft Date 2'].filter((h) => !(revenueHidden && h === 'Revenue') && !(!vendorPaidEnabled && h === 'Paid to You')).map((h) => (
                       <th key={h} className={th} style={{ color: '#94a3b8' }}>{h}</th>
                     ))}
                   </tr>
@@ -433,6 +435,22 @@ const MultiVendorPaymentStatus = () => {
                           <div className="text-[10px] text-slate-400 mt-0.5 whitespace-nowrap">{formatUtcDate(rec.paymentStatusUpdatedAt)}</div>
                         )}
                       </td>
+                      {vendorPaidEnabled && (
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          {rec.vendorPaid === undefined
+                            ? <span className="text-slate-300 text-xs">—</span>
+                            : rec.vendorPaid
+                              ? (
+                                <>
+                                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700 border border-emerald-200">Paid</span>
+                                  {rec.vendorPaidAt && (
+                                    <div className="text-[10px] text-slate-400 mt-0.5">{formatEasternTimeForDisplay(rec.vendorPaidAt, { includeTime: false })}</div>
+                                  )}
+                                </>
+                              )
+                              : <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-500 border border-slate-200">Not yet</span>}
+                        </td>
+                      )}
                       <td className="px-4 py-3">
                         {rec.paymentType
                           ? <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">{rec.paymentType}</span>

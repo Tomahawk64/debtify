@@ -361,11 +361,14 @@ const updateLeadValidation = [
     .isLength({ max: 100 })
     .withMessage('Lead vendor cannot exceed 100 characters')
     .bail()
-    .custom(async (value) => {
-      if (!(await isValidLeadVendorValue(value))) {
-        throw new Error('Lead vendor must be one of the configured options');
-      }
-      return true;
+    .custom(async (value, { req }) => {
+      if (await isValidLeadVendorValue(value)) return true;
+      // A lead that already carries a since-retired vendor must stay editable when a form
+      // sends that same value back unchanged; only a NEW vendor has to be an active option.
+      const id = String(req.params.id || '');
+      const current = await Lead.findOne(/^[0-9a-fA-F]{24}$/.test(id) ? { _id: id } : { leadId: id }).select('leadVendor').lean();
+      if (current && current.leadVendor === value) return true;
+      throw new Error('Lead vendor must be one of the configured options');
     }),
   body('company')
     .optional({ nullable: true, checkFalsy: true })

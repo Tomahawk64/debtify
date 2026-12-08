@@ -311,7 +311,8 @@ const listPaymentSales = async (req, res, { vendorMatch, dateMode, includeEmail,
     { leadVendor: model === 'FLAT' ? { $in: flatNames } : { $nin: flatNames } },
   ];
 
-  const cfgOf = (vendor) => configs.get(vendor) || { model: 'PERCENT', percentage: DEFAULT_REVENUE_PERCENTAGE, flatRate: 0, hideRevenue: false };
+  const cfgOf = (vendor) => configs.get(vendor) || { model: 'PERCENT', percentage: DEFAULT_REVENUE_PERCENTAGE, flatRate: 0, hideRevenue: false, trackVendorPayment: false };
+  const trackedFor = (vendor) => cfgOf(vendor).trackVendorPayment === true;
   // Vendors the main org admin switched "hide revenue" on for: their revenue is left out of
   // what a Multi Vendor Admin receives (rows, totals, breakdown). The admin view never hides.
   const hiddenFor = (vendor) => !includeRate && cfgOf(vendor).hideRevenue === true;
@@ -379,6 +380,7 @@ const listPaymentSales = async (req, res, { vendorMatch, dateMode, includeEmail,
     name: 1, phone: 1, leadId: 1, leadVendor: 1, createdAt: 1, leadProgressStatus: 1,
     conversionValue: 1, totalDebtAmount: 1,
     paymentStatus: 1, paymentType: 1, draftDate1: 1, draftDate2: 1, paymentStatusUpdatedAt: 1,
+    vendorPaidAt: 1, // select:false in the schema - requested explicitly
     ...(includeEmail ? { email: 1 } : {}),
   };
 
@@ -396,11 +398,15 @@ const listPaymentSales = async (req, res, { vendorMatch, dateMode, includeEmail,
     ]),
   ]);
 
-  const data = leads.map(({ conversionValue, totalDebtAmount, ...rest }) => {
+  const data = leads.map(({ conversionValue, totalDebtAmount, vendorPaidAt, ...rest }) => {
     const enrolledDebt = enrolledDebtOf({ conversionValue, totalDebtAmount });
     const pct = percentageOf(rest.leadVendor);
     return {
       ...rest,
+      // "Vendor Paid": only for vendors the main org admin switched it on for, and only on Cleared sales
+      ...(trackedFor(rest.leadVendor)
+        ? { vendorPaidTracked: true, ...(rest.paymentStatus === 'Cleared' ? { vendorPaid: !!vendorPaidAt, vendorPaidAt: vendorPaidAt || null } : {}) }
+        : {}),
       enrolledDebt,
       ...(hiddenFor(rest.leadVendor) ? {} : { revenue: round2((enrolledDebt * pct) / 100) }),
       ...(includeRate ? { revenuePercentage: pct } : {}),
@@ -436,6 +442,10 @@ const listPaymentSales = async (req, res, { vendorMatch, dateMode, includeEmail,
     totalEnrolledDebt: round2(totalEnrolledDebt),
     totalRevenue: round2(totalRevenue),
     statusBreakdown,
+    // does the page need its "Vendor Paid" column? (vendor view: any tracked vendor in what they see)
+    vendorPaidEnabled: includeRate
+      ? [...configs.values()].some((c) => c.trackVendorPayment === true)
+      : groupAgg.some((g) => trackedFor(g._id.vendor)),
     ...(includeRate ? {} : { revenueHidden: groupAgg.length > 0 && groupAgg.every((g) => hiddenFor(g._id.vendor)) }),
   });
 };
@@ -543,6 +553,16 @@ router.patch('/payment-status/:id', protect, requirePaymentAdmin, async (req, re
         set[field] = parsed;
       }
     }
+    // "Vendor Paid" marker (see Lead.vendorPaidAt). true = we have paid the vendor for this
+    // Cleared sale, false = not (yet). Only for vendors with tracking on; handled below.
+    let vendorPaidRequest;
+    if (body.vendorPaid !== undefined) {
+      if (typeof body.vendorPaid !== 'boolean') {
+        return res.status(400).json({ success: false, message: 'vendorPaid must be true or false' });
+      }
+      vendorPaidRequest = body.vendorPaid;
+    }
+
     // Call length (seconds) for FLAT-rate vendors' leads; null / '' clears it.
     let clearCallDuration = false;
     const touchesPayment = Object.keys(set).length > 0; // status / type / draft dates
@@ -558,8 +578,46 @@ router.patch('/payment-status/:id', protect, requirePaymentAdmin, async (req, re
         set.callDuration = n;
       }
     }
-    if (Object.keys(set).length === 0 && !clearCallDuration) {
+    if (Object.keys(set).length === 0 && !clearCallDuration && vendorPaidRequest === undefined) {
       return res.status(400).json({ success: false, message: 'No payment fields provided' });
+    }
+
+    const filter = { _id: req.params.id, leadProgressStatus: { $in: SALE_STATUSES }, leadVendor: { $nin: [null, ''] } };
+    const unset = {};
+    if (clearCallDuration) unset.callDuration = '';
+
+    // A payment status other than Cleared means the vendor payout marker no longer applies.
+    if (set.paymentStatus !== undefined && set.paymentStatus !== 'Cleared') {
+      if (vendorPaidRequest === true) {
+        return res.status(400).json({ success: false, message: 'Vendor Paid can only be set while the payment status is Cleared' });
+      }
+      unset.vendorPaidAt = '';
+      unset.vendorPaidBy = '';
+    }
+
+    if (vendorPaidRequest !== undefined) {
+      const current = await Lead.findOne(filter).select('leadVendor paymentStatus').lean();
+      if (!current) {
+        return res.status(404).json({ success: false, message: 'SALE lead not found' });
+      }
+      const configs = await getVendorPayoutConfigs();
+      if (!(configs.get(current.leadVendor) || {}).trackVendorPayment) {
+        return res.status(400).json({ success: false, message: 'Vendor Paid tracking is not turned on for this lead vendor' });
+      }
+      const finalStatus = set.paymentStatus !== undefined ? set.paymentStatus : current.paymentStatus;
+      if (finalStatus !== 'Cleared') {
+        return res.status(400).json({ success: false, message: 'Vendor Paid can only be set while the payment status is Cleared' });
+      }
+      // guard against the status changing between the check above and the write
+      if (set.paymentStatus === undefined) filter.paymentStatus = 'Cleared';
+      filter.leadVendor = current.leadVendor;
+      if (vendorPaidRequest) {
+        set.vendorPaidAt = new Date();
+        set.vendorPaidBy = req.user._id;
+      } else {
+        unset.vendorPaidAt = '';
+        unset.vendorPaidBy = '';
+      }
     }
 
     // Only a vendor-tagged SALE lead can carry payment data; timestamps:false so
@@ -572,19 +630,19 @@ router.patch('/payment-status/:id', protect, requirePaymentAdmin, async (req, re
         ...(touchesPayment ? { paymentStatusUpdatedBy: req.user._id, paymentStatusUpdatedAt: new Date() } : {}),
       },
     };
-    if (clearCallDuration) update.$unset = { callDuration: '' };
+    if (Object.keys(unset).length > 0) update.$unset = unset;
     if (Object.keys(update.$set).length === 0) delete update.$set;
 
     const lead = await Lead.findOneAndUpdate(
-      { _id: req.params.id, leadProgressStatus: { $in: SALE_STATUSES }, leadVendor: { $nin: [null, ''] } },
+      filter,
       update,
       { new: true, runValidators: true, timestamps: false }
-    ).select('paymentStatus paymentType draftDate1 draftDate2 paymentStatusUpdatedAt callDuration').lean();
+    ).select('paymentStatus paymentType draftDate1 draftDate2 paymentStatusUpdatedAt callDuration vendorPaidAt').lean();
 
     if (!lead) {
       return res.status(404).json({ success: false, message: 'SALE lead not found' });
     }
-    res.json({ success: true, data: lead });
+    res.json({ success: true, data: { ...lead, vendorPaid: !!lead.vendorPaidAt, vendorPaidAt: lead.vendorPaidAt || null } });
   } catch (err) {
     console.error('[MultiVendor] payment status update error:', err);
     res.status(500).json({ success: false, message: 'Server error' });

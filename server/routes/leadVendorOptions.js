@@ -35,6 +35,19 @@ const flatRateValidator = body('flatRate')
 
 const flatRateRequiredMessage = `A ${MODEL_LABELS.FLAT} rate is required for ${MODEL_LABELS.FLAT} lead vendors`;
 
+// A vendor's NAME is what leads (leadVendor) and Multi Vendor accounts (subLeadVendors) point at,
+// so renaming the option must carry both along or the vendor's history disappears and the old
+// name lingers as a second, phantom vendor. timestamps:false keeps leads' / users' own
+// "last updated" untouched. Accounts get the new name BEFORE the old one is removed, so a
+// scope never goes empty halfway through (and an account that somehow already had both names
+// ends up with one).
+async function cascadeVendorRename(oldName, newName) {
+  const leads = await Lead.updateMany({ leadVendor: oldName }, { $set: { leadVendor: newName } }, { timestamps: false });
+  await User.updateMany({ subLeadVendors: oldName }, { $addToSet: { subLeadVendors: newName } }, { timestamps: false });
+  const users = await User.updateMany({ subLeadVendors: oldName }, { $pull: { subLeadVendors: oldName } }, { timestamps: false });
+  return { leads: leads.modifiedCount, accounts: users.modifiedCount };
+}
+
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
 
 // ─────────────────────────────────────────────────────────────────
@@ -78,12 +91,12 @@ router.get('/', protect, async (req, res) => {
     // Revenue percentages are commercial data: only the main org admin /
     // superadmin ever receive them (this list is readable by every logged-in user).
     const query = LeadVendorOption.find(filter).sort({ name: 1 });
-    if (!isPrivileged) query.select('-revenuePercentage -paymentModel -flatRate -hideRevenue');
+    if (!isPrivileged) query.select('-revenuePercentage -paymentModel -flatRate -hideRevenue -trackVendorPayment');
     const options = await query.lean();
     res.json({
       success: true,
       // entries created before paymentModel existed have no value => PERCENT
-      data: isPrivileged ? options.map((o) => ({ ...o, paymentModel: o.paymentModel === 'FLAT' ? 'FLAT' : 'PERCENT', hideRevenue: o.hideRevenue === true })) : options,
+      data: isPrivileged ? options.map((o) => ({ ...o, paymentModel: o.paymentModel === 'FLAT' ? 'FLAT' : 'PERCENT', hideRevenue: o.hideRevenue === true, trackVendorPayment: o.trackVendorPayment === true })) : options,
       ...(isPrivileged
         ? { defaultRevenuePercentage: DEFAULT_REVENUE_PERCENTAGE, flatMinCallSeconds: FLAT_MIN_CALL_SECONDS }
         : {})
@@ -172,6 +185,7 @@ router.patch(
       if (!option) {
         return res.status(404).json({ success: false, message: 'Lead vendor option not found' });
       }
+      const previousName = option.name;
       if (req.body.name !== undefined) {
         const name = req.body.name.trim();
         const dup = await LeadVendorOption.findOne({
@@ -207,13 +221,58 @@ router.patch(
         return res.status(400).json({ success: false, message: flatRateRequiredMessage });
       }
       await option.save();
-      res.json({ success: true, message: 'Lead vendor option updated', data: option });
+
+      // Renamed: move every lead and Multi Vendor account over to the new name.
+      let renamed;
+      if (option.name !== previousName) {
+        try {
+          renamed = await cascadeVendorRename(previousName, option.name);
+        } catch (cascadeErr) {
+          console.error('Lead vendor rename cascade failed, rolling back:', cascadeErr);
+          try {
+            await cascadeVendorRename(option.name, previousName);
+            option.name = previousName;
+            await option.save();
+          } catch (rollbackErr) {
+            console.error('Lead vendor rename rollback failed:', rollbackErr);
+          }
+          return res.status(500).json({ success: false, message: 'Could not rename the lead vendor everywhere, so nothing was changed. Please try again.' });
+        }
+      }
+      res.json({ success: true, message: 'Lead vendor option updated', data: option, ...(renamed ? { renamed } : {}) });
     } catch (err) {
       console.error('Error updating lead vendor option:', err);
       res.status(500).json({ success: false, message: 'Server error' });
     }
   }
 );
+
+// ─────────────────────────────────────────────────────────────────
+// PUT /api/lead-vendor-options/vendor-paid-tracking — choose, in one go, which lead
+// vendors have "Vendor Paid" tracking. Body { vendorIds: [...] } is the COMPLETE list of
+// vendors that should have it; every other vendor is switched off. (Marks already made
+// are kept, just hidden, while a vendor is switched off.)
+// ─────────────────────────────────────────────────────────────────
+router.put('/vendor-paid-tracking', protect, requireMainOrgAdmin, async (req, res) => {
+  try {
+    const ids = req.body && req.body.vendorIds;
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((v) => typeof v === 'string' && /^[0-9a-fA-F]{24}$/.test(v))) {
+      return res.status(400).json({ success: false, message: 'vendorIds must be a list of lead vendor ids' });
+    }
+    const unique = [...new Set(ids)];
+    const found = await LeadVendorOption.countDocuments({ _id: { $in: unique } });
+    if (found !== unique.length) {
+      return res.status(400).json({ success: false, message: 'Some of the selected lead vendors no longer exist. Reload and try again.' });
+    }
+    await LeadVendorOption.updateMany({ _id: { $in: unique } }, { $set: { trackVendorPayment: true } });
+    await LeadVendorOption.updateMany({ _id: { $nin: unique } }, { $set: { trackVendorPayment: false } });
+    const tracked = await LeadVendorOption.find({ trackVendorPayment: true }).select('name').sort({ name: 1 }).lean();
+    res.json({ success: true, message: 'Vendor Paid tracking updated', data: tracked.map((t) => ({ _id: t._id, name: t.name })) });
+  } catch (err) {
+    console.error('Error updating vendor paid tracking:', err);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
 
 // ─────────────────────────────────────────────────────────────────
 // DELETE /api/lead-vendor-options/:id — permanently remove an option

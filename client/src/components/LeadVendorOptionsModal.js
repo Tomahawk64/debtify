@@ -145,7 +145,10 @@ const LeadVendorOptionsModal = ({ isOpen, onClose, onChanged }) => {
     try {
       const res = await axios.patch(`/api/lead-vendor-options/${id}`, body);
       if (res.data?.success) {
-        toast.success('Saved');
+        const r = res.data.renamed;
+        toast.success(r
+          ? `Renamed — ${r.leads} lead${r.leads === 1 ? '' : 's'} and ${r.accounts} account${r.accounts === 1 ? '' : 's'} moved to the new name`
+          : 'Saved');
         setEditingId(null);
         await fetchOptions();
         onChanged?.();

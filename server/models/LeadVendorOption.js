@@ -50,6 +50,13 @@ const leadVendorOptionSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  // "Vendor Paid" tracking (Multi Vendor Payment Status, CPA / % view). When true, the main
+  // org admin can mark each CLEARED sale of this vendor as paid out to the vendor, and the
+  // vendor's own Payment Status shows that marker. Chosen in bulk by the main org admin.
+  trackVendorPayment: {
+    type: Boolean,
+    default: false
+  },
   createdBy: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',

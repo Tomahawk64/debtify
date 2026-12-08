@@ -169,7 +169,8 @@ const Agent2Dashboard = () => {
     state: '',
     zipcode: '',
     notes: '',
-    requirements: ''
+    requirements: '',
+    leadVendor: ''
   });
 
   // Form data for creating new leads (same structure as Agent 1)
@@ -843,7 +844,8 @@ const Agent2Dashboard = () => {
       zipcode: lead.zipcode || '',
       notes: lead.notes || '',
       requirements: lead.requirements || '',
-      clientId: lead.clientId || ''
+      clientId: lead.clientId || '',
+      leadVendor: lead.leadVendor || ''
     });
 
     // Clear any existing errors
@@ -969,6 +971,12 @@ const Agent2Dashboard = () => {
 
       if (editFormData.clientId && editFormData.clientId.trim()) {
         cleanUpdateData.clientId = editFormData.clientId.trim();
+      }
+
+      // Lead vendor: only sent when it was actually changed (so an untouched lead is never
+      // affected); an empty choice clears it.
+      if ((editFormData.leadVendor || '') !== (selectedLead.leadVendor || '')) {
+        cleanUpdateData.leadVendor = editFormData.leadVendor || '';
       }
 
       // Add tracking info
@@ -3007,6 +3015,27 @@ const Agent2Dashboard = () => {
                         {formErrors.alternatePhone && (
                           <p className="text-red-500 text-sm mt-1">{formErrors.alternatePhone}</p>
                         )}
+                      </div>
+
+                      {/* Lead Vendor */}
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700">
+                          Lead Vendor <span className="text-xs font-normal text-gray-400">(optional)</span>
+                        </label>
+                        <select
+                          className="mt-1 block w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-primary-500 focus:border-primary-500 bg-white"
+                          value={editFormData.leadVendor || ''}
+                          onChange={(e) => setEditFormData({ ...editFormData, leadVendor: e.target.value })}
+                        >
+                          <option value="">No lead vendor</option>
+                          {/* a vendor the lead already has stays selectable even if it was retired since */}
+                          {selectedLead?.leadVendor && !leadVendorOptions.some((opt) => opt.name === selectedLead.leadVendor) && (
+                            <option value={selectedLead.leadVendor}>{selectedLead.leadVendor} (retired)</option>
+                          )}
+                          {leadVendorOptions.map((opt) => (
+                            <option key={opt._id} value={opt.name}>{opt.name}</option>
+                          ))}
+                        </select>
                       </div>
                     </div>
 

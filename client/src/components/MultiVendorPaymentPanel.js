@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   CreditCard, Search, RefreshCw, ChevronLeft, ChevronRight,
-  Calendar, Users, CheckCircle2, XCircle, Clock, TrendingUp, PhoneCall
+  Calendar, Users, CheckCircle2, XCircle, Clock, TrendingUp, PhoneCall, WalletCards
 } from 'lucide-react';
 import axios from '../utils/axios';
 import toast from 'react-hot-toast';
 import { formatEasternTimeForDisplay } from '../utils/dateUtils';
+import VendorPaidSetupModal from './VendorPaidSetupModal';
 
 // Admin (main org) editor for Multi Vendor SALE-lead payment status. Mirrors the
 // Data Vendor panel in PaymentStatus.js; vendors are identified by Lead Vendor name.
@@ -116,6 +117,8 @@ export default function MultiVendorPaymentPanel() {
   const [totalEnrolledDebt, setTotalEnrolledDebt] = useState(0);
   const [totalRevenue, setTotalRevenue] = useState(0);
   const [qualifiedCount, setQualifiedCount] = useState(0);
+  const [vendorPaidEnabled, setVendorPaidEnabled] = useState(false); // at least one vendor has Vendor Paid tracking
+  const [showVendorPaidSetup, setShowVendorPaidSetup] = useState(false);
   const [minSeconds, setMinSeconds] = useState(180);
 
   const [search, setSearch] = useState('');
@@ -154,10 +157,11 @@ export default function MultiVendorPaymentPanel() {
       setTotalEnrolledDebt(res.data.totalEnrolledDebt || 0);
       setTotalRevenue(res.data.totalRevenue || 0);
       setQualifiedCount(res.data.qualifiedCount || 0);
+      setVendorPaidEnabled(res.data.vendorPaidEnabled === true);
       if (typeof res.data.flatMinCallSeconds === 'number') setMinSeconds(res.data.flatMinCallSeconds);
     } catch (err) {
       if (myReq !== reqId.current) return;
-      setRecords([]); setTotal(0); setTotalEnrolledDebt(0); setTotalRevenue(0); setQualifiedCount(0);
+      setRecords([]); setTotal(0); setTotalEnrolledDebt(0); setTotalRevenue(0); setQualifiedCount(0); setVendorPaidEnabled(false);
       toast.error(err.response?.data?.message || 'Failed to load SALE records');
     } finally {
       if (myReq === reqId.current) setLoading(false);
@@ -224,7 +228,8 @@ export default function MultiVendorPaymentPanel() {
   return (
     <div>
       {/* Payment model: how the vendor is paid (CPA = % of debt, or CPL = fixed rate per qualifying call) */}
-      <div className="flex gap-2 mb-4" role="tablist" aria-label="Vendor payment type">
+      <div className="flex items-start justify-between gap-3 flex-wrap mb-4">
+      <div className="flex gap-2" role="tablist" aria-label="Vendor payment type">
         {MODEL_TABS.map(({ key, label }) => (
           <button
             key={key}
@@ -241,6 +246,21 @@ export default function MultiVendorPaymentPanel() {
           </button>
         ))}
       </div>
+      {!isFlat && (
+        <button
+          onClick={() => setShowVendorPaidSetup(true)}
+          title="Choose which vendors get a 'Vendor Paid' marker for Cleared sales"
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 transition-colors"
+        >
+          <WalletCards size={13} /> Vendor Paid setup
+        </button>
+      )}
+      </div>
+      <VendorPaidSetupModal
+        isOpen={showVendorPaidSetup}
+        onClose={() => setShowVendorPaidSetup(false)}
+        onSaved={() => loadRecords()}
+      />
       {isFlat && (
         <p className="text-xs text-slate-400 mb-4">
           CPL vendors earn their fixed rate for each SALE lead whose call lasted more than {minSeconds} seconds.
@@ -463,6 +483,7 @@ export default function MultiVendorPaymentPanel() {
                   <th className={th}>Lead Vendor</th>
                   <th className={th}>Created At</th>
                   <th className={th}>Payment Status</th>
+                  {vendorPaidEnabled && <th className={th}>Vendor Paid</th>}
                   <th className={th}>Payment Type</th>
                   <th className={th}>Draft Date 1</th>
                   <th className={th}>Draft Date 2</th>
@@ -527,6 +548,40 @@ export default function MultiVendorPaymentPanel() {
                           )}
                         </div>
                       </td>
+
+                      {vendorPaidEnabled && (
+                        <td className="px-4 py-3">
+                          {rec.vendorPaidTracked && rec.paymentStatus === 'Cleared' ? (
+                            rec.vendorPaid ? (
+                              <div className="flex flex-col gap-1">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold w-fit bg-emerald-100 text-emerald-700 border border-emerald-200">
+                                  <CheckCircle2 size={12} /> Paid
+                                </span>
+                                {rec.vendorPaidAt && (
+                                  <span className="text-[10px] text-slate-500 whitespace-nowrap">{formatEasternTimeForDisplay(rec.vendorPaidAt, { includeTime: false })}</span>
+                                )}
+                                <button
+                                  onClick={() => handleFieldChange(rec, 'vendorPaid', false)}
+                                  disabled={busy}
+                                  className="text-[10px] text-slate-500 hover:text-white underline w-fit disabled:opacity-50"
+                                >
+                                  Undo
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                onClick={() => handleFieldChange(rec, 'vendorPaid', true)}
+                                disabled={busy}
+                                className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/10 transition-colors disabled:opacity-50"
+                              >
+                                Mark paid
+                              </button>
+                            )
+                          ) : (
+                            <span className="text-slate-600">—</span>
+                          )}
+                        </td>
+                      )}
 
                       <td className="px-4 py-3">
                         <select
