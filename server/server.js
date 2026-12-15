@@ -72,12 +72,16 @@ const getCorsOrigins = () => {
 
 const corsOrigins = getCorsOrigins();
 
-app.use(cors({
+const appCors = cors({
   origin: corsOrigins,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
   allowedHeaders: ['Content-Type', 'Authorization', 'x-api-key']
-}));
+});
+// The Web Leads endpoint an ad team posts to (routes/webLeads.js) answers CORS itself - open to
+// any origin, since its secret key is the credential - so the app-wide origin list must not
+// intercept its browser preflight.
+app.use((req, res, next) => (req.path.startsWith('/api/web-leads/receive/') ? next() : appCors(req, res, next)));
 
 // =========================
 // Security Middlewares
@@ -214,6 +218,7 @@ app.use('/api/data-vendor-uploads', dataVendorRoutes);
 app.use('/api/vendor-audit', vendorAuditRoutes);
 app.use('/api/lead-vendor-options', leadVendorOptionsRoutes);
 app.use('/api/multivendor', multiVendorLeadsRoutes);
+app.use('/api/web-leads', require('./routes/webLeads'));
 app.use('/api/notifications', require('./routes/notifications'));
 
 // =========================

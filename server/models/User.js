@@ -75,6 +75,13 @@ const userSchema = new mongoose.Schema({
     type: Boolean,
     default: false,
   },
+  // "Web Leads": when true the user sees a Web Leads button on their dashboard (leads an ad team
+  // posts to this user's own endpoint). Turned on/off, with the accepted fields and the endpoint,
+  // by the superadmin / main org admin in User Management (see routes/webLeads.js).
+  webLeadsEnabled: {
+    type: Boolean,
+    default: false,
+  },
   // Permission: whether this account can export/download leads as CSV from
   // the Multi Vendor Dashboard. Only relevant for role === 'multivendor_admin'.
   // Defaults to false — export is opt-in, granted explicitly per account.

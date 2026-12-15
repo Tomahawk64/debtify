@@ -2,8 +2,10 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useRefresh } from '../contexts/RefreshContext';
+import { useSocket } from '../contexts/SocketContext';
 import { scrollToTop } from '../utils/scrollUtils';
 import axios from 'axios';
+import api from '../utils/axios';
 import { 
   Home, 
   Users, 
@@ -22,14 +24,17 @@ import {
   CheckCircle2,
   Trash2,
   CreditCard,
-  ShieldAlert
+  ShieldAlert,
+  Globe
 } from 'lucide-react';
 import LoadingSpinner from './LoadingSpinner';
+import WebLeadsModal from './WebLeadsModal';
 import toast from 'react-hot-toast';
 
 const Layout = ({ onDashboardRefresh }) => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { user, logout, loading } = useAuth();
+  const { user, logout, loading, loadUser } = useAuth();
+  const { socket } = useSocket();
   const { triggerRefresh } = useRefresh();
   const location = useLocation();
   const navigate = useNavigate();
@@ -187,6 +192,48 @@ const Layout = ({ onDashboardRefresh }) => {
     return () => clearInterval(interval);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showRedTopbarAlert]);
+
+  // ── Web Leads (only for users it was switched on for) ────────
+  const webLeadsOn = user?.webLeadsEnabled === true;
+  const [webLeadsOpen, setWebLeadsOpen] = useState(false);
+  const [webLeadsUnseen, setWebLeadsUnseen] = useState(0);
+  const webLeadsOpenRef = useRef(false);
+  webLeadsOpenRef.current = webLeadsOpen;
+  const seenKey = user ? `webLeadsSeenAt:${user._id}` : null;
+
+  // called by the Web Leads window: everything up to now has been seen
+  const markWebLeadsSeen = useCallback(() => {
+    setWebLeadsUnseen(0);
+    try { if (seenKey) localStorage.setItem(seenKey, new Date().toISOString()); } catch { /* storage unavailable */ }
+  }, [seenKey]);
+
+  // badge on load: how many arrived since the user last had the window open
+  useEffect(() => {
+    if (!webLeadsOn || !seenKey) { setWebLeadsUnseen(0); return; }
+    let since = '';
+    try { since = localStorage.getItem(seenKey) || ''; } catch { /* storage unavailable */ }
+    api.get('/api/web-leads/unseen', { params: since ? { since } : {} })
+      .then((res) => { if (res.data?.success) setWebLeadsUnseen(res.data.count || 0); })
+      .catch(() => {});
+  }, [webLeadsOn, seenKey]);
+
+  // live: a lead arrived (badge + toast while the window is closed) / the admin switched Web Leads on or off
+  useEffect(() => {
+    if (!socket) return undefined;
+    const onNew = (lead) => {
+      if (webLeadsOpenRef.current) return; // the open window shows it itself
+      setWebLeadsUnseen((n) => n + 1);
+      const who = lead?.data?.name || lead?.data?.phone || lead?.data?.email;
+      toast.success(who ? `New web lead: ${who}` : 'New web lead received');
+    };
+    const onAccess = () => { if (loadUser) loadUser(); };
+    socket.on('newWebLead', onNew);
+    socket.on('webLeadsAccessChanged', onAccess);
+    return () => {
+      socket.off('newWebLead', onNew);
+      socket.off('webLeadsAccessChanged', onAccess);
+    };
+  }, [socket, loadUser]);
 
   // Show loading if user data is still being fetched
   if (loading || !user) {
@@ -427,6 +474,23 @@ const Layout = ({ onDashboardRefresh }) => {
             </div>
 
             <div className="flex items-center space-x-4">
+              {/* Web Leads — only for users it was switched on for */}
+              {webLeadsOn && (
+                <button
+                  onClick={() => { setWebLeadsOpen(true); markWebLeadsSeen(); }}
+                  className="relative inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-semibold text-white bg-primary-600 hover:bg-primary-700 rounded-lg shadow-sm transition-colors"
+                  title="Leads from your ad campaigns"
+                >
+                  <Globe className="h-4 w-4" />
+                  Web Leads
+                  {webLeadsUnseen > 0 && (
+                    <span className="absolute -top-2 -right-2 flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white leading-none">
+                      {webLeadsUnseen > 99 ? '99+' : webLeadsUnseen}
+                    </span>
+                  )}
+                </button>
+              )}
+
               {/* Notifications Bell — only for admin and superadmin */}
               {['superadmin', 'admin'].includes(user.role) && (
                 <div className="relative" ref={notifRef}>
@@ -537,6 +601,10 @@ const Layout = ({ onDashboardRefresh }) => {
           </div>
         </main>
       </div>
+
+      {webLeadsOn && webLeadsOpen && (
+        <WebLeadsModal onClose={() => { setWebLeadsOpen(false); markWebLeadsSeen(); }} onSeen={markWebLeadsSeen} />
+      )}
     </div>
   );
 };

@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { Users, UserPlus, ToggleLeft, ToggleRight, Eye, EyeOff, Trash2, Edit3, Save, X, Key, Phone } from 'lucide-react';
+import { Users, UserPlus, ToggleLeft, ToggleRight, Eye, EyeOff, Trash2, Edit3, Save, X, Key, Phone, Globe } from 'lucide-react';
 import axios from '../utils/axios';
 import toast from 'react-hot-toast';
 import LoadingSpinner from './LoadingSpinner';
 import CreateAgentModal from './CreateAgentModal';
+import WebLeadsSetupModal from './WebLeadsSetupModal';
 
 // Roles routed through the /api/auth/admins/* endpoints (as opposed to
 // /agents or /data-vendors) for status toggling, editing, and deletion.
@@ -33,6 +34,7 @@ const SuperAdminUserManagement = ({
     canExportLeads: false
   });
   const [isUpdating, setIsUpdating] = useState(false);
+  const [webLeadsUser, setWebLeadsUser] = useState(null); // the user whose Web Leads setup is open
 
   // Active Lead Vendor options — used to edit a multivendor_admin's scope.
   const [leadVendorOptions, setLeadVendorOptions] = useState([]);
@@ -746,6 +748,14 @@ const SuperAdminUserManagement = ({
                                 <Edit3 size={20} />
                               </button>
                               <button
+                                onClick={() => setWebLeadsUser(targetUser)}
+                                className={`p-2 rounded-lg transition-colors ${targetUser.webLeadsEnabled ? 'text-emerald-600 bg-emerald-50 hover:bg-emerald-100' : 'text-gray-400 hover:text-gray-700 hover:bg-gray-100'}`}
+                                title={targetUser.webLeadsEnabled ? 'Web Leads: ON - click to manage' : 'Web Leads: off - click to set up'}
+                                aria-label={`Web Leads for ${targetUser.name}`}
+                              >
+                                <Globe size={20} />
+                              </button>
+                              <button
                                 onClick={() => toggleUserStatus(targetUser._id, targetUser.isActive)}
                                 className={`p-2 rounded-lg transition-colors ${
                                   targetUser.isActive
@@ -779,6 +789,14 @@ const SuperAdminUserManagement = ({
           </div>
         )}
       </div>
+
+      {webLeadsUser && (
+        <WebLeadsSetupModal
+          user={webLeadsUser}
+          onClose={() => setWebLeadsUser(null)}
+          onChanged={(isOn) => setUsers((prev) => prev.map((u) => (u._id === webLeadsUser._id ? { ...u, webLeadsEnabled: isOn } : u)))}
+        />
+      )}
 
       <CreateAgentModal
         isOpen={isCreateModalOpen}
