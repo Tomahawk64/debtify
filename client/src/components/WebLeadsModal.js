@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { X, Globe, RefreshCw, Search, ChevronLeft, ChevronRight, Radio } from 'lucide-react';
+import { X, Globe, RefreshCw, Search, ChevronLeft, ChevronRight, Radio, Download } from 'lucide-react';
 import axios from '../utils/axios';
 import toast from 'react-hot-toast';
 import { useSocket } from '../contexts/SocketContext';
@@ -9,7 +9,16 @@ import { formatEasternTimeForDisplay } from '../utils/dateUtils';
 // arriving LIVE (socket) with a slow refresh as a safety net. Columns and filters follow the
 // fields that were switched on for this user.
 
+// from / to are always the day the LMS RECEIVED the lead
 const EMPTY_FILTERS = { search: '', from: '', to: '', debtType: '', minDebt: '', maxDebt: '', minScore: '', maxScore: '' };
+const FILTER_KEYS = ['search', 'from', 'to', 'debtType', 'minDebt', 'maxDebt', 'minScore', 'maxScore'];
+const hasFilters = (f) => FILTER_KEYS.some((k) => f[k] !== '');
+// only what is set goes to the server
+const toParams = (f) => {
+  const params = {};
+  for (const [k, v] of Object.entries(f)) if (v !== '') params[k] = v;
+  return params;
+};
 const PAGE_SIZE = 25;
 
 const cellText = (key, lead) => {
@@ -37,6 +46,7 @@ const WebLeadsModal = ({ onClose, onSeen }) => {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [pending, setPending] = useState(0); // arrivals that don't fit the current view (other page / filters)
   const [detail, setDetail] = useState(null);
   const reqId = useRef(0);
@@ -44,14 +54,13 @@ const WebLeadsModal = ({ onClose, onSeen }) => {
   stateRef.current = { page, applied };
 
   const labelOf = (key) => catalog.find((c) => c.key === key)?.label || key;
-  const filtersActive = Object.values(applied).some((v) => v !== '');
+  const filtersActive = hasFilters(applied);
 
   const load = useCallback(async ({ silent = false } = {}) => {
     const my = ++reqId.current;
     if (silent) setRefreshing(true); else setLoading(true);
     try {
-      const params = { page, limit: PAGE_SIZE };
-      for (const [k, v] of Object.entries(applied)) if (v !== '') params[k] = v;
+      const params = { page, limit: PAGE_SIZE, ...toParams(applied) };
       const res = await axios.get('/api/web-leads', { params });
       if (my !== reqId.current) return; // a newer request superseded this one
       const d = res.data;
@@ -78,7 +87,7 @@ const WebLeadsModal = ({ onClose, onSeen }) => {
     if (!socket) return undefined;
     const onNew = (lead) => {
       const { page: p, applied: a } = stateRef.current;
-      const unfiltered = Object.values(a).every((v) => v === '');
+      const unfiltered = !hasFilters(a);
       setSummary((s) => ({ total: s.total + 1, today: s.today + 1, last7: s.last7 + 1 }));
       if (p === 1 && unfiltered) {
         setLeads((prev) => (prev.some((l) => l._id === lead._id) ? prev : [lead, ...prev].slice(0, PAGE_SIZE)));
@@ -100,6 +109,10 @@ const WebLeadsModal = ({ onClose, onSeen }) => {
 
   const apply = (e) => {
     if (e) e.preventDefault();
+    if (draft.from && draft.to && draft.from > draft.to) {
+      toast.error('The "from" date is after the "to" date');
+      return;
+    }
     setPage(1);
     setApplied({ ...draft });
   };
@@ -107,6 +120,36 @@ const WebLeadsModal = ({ onClose, onSeen }) => {
     setDraft(EMPTY_FILTERS);
     setApplied(EMPTY_FILTERS);
     setPage(1);
+  };
+
+  // CSV of exactly what the table is showing (same filters), every page of it
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      const res = await axios.get('/api/web-leads/export', { params: toParams(applied), responseType: 'blob' });
+      const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8' });
+      const disposition = res.headers?.['content-disposition'] || '';
+      const name = (/filename="?([^";]+)"?/i.exec(disposition) || [])[1] || 'web_leads.csv';
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      const count = Number(res.headers?.['x-export-count']);
+      const total = Number(res.headers?.['x-export-total']);
+      if (total > count) toast(`Exported the newest ${count.toLocaleString()} of ${total.toLocaleString()} leads - narrow the filters to get the rest`, { icon: '⚠️' });
+      else toast.success(Number.isFinite(count) ? `Exported ${count.toLocaleString()} lead${count === 1 ? '' : 's'}` : 'Exported');
+    } catch (err) {
+      // an error comes back as a JSON blob - read the message out of it
+      let message = 'Export failed';
+      try { message = JSON.parse(await err.response.data.text()).message || message; } catch { /* keep the default */ }
+      toast.error(message);
+    } finally {
+      setExporting(false);
+    }
   };
 
   const input = 'px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-emerald-400 focus:border-transparent';
@@ -128,6 +171,15 @@ const WebLeadsModal = ({ onClose, onSeen }) => {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              onClick={exportCsv}
+              disabled={exporting || loading || pagination.total === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-emerald-700 border border-emerald-200 hover:bg-emerald-50 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed"
+              title="Download what is shown below (with the current filters) as a CSV file"
+            >
+              {exporting ? <RefreshCw size={14} className="animate-spin" /> : <Download size={14} />}
+              Export CSV
+            </button>
             <button onClick={() => load({ silent: true })} disabled={refreshing || loading}
               className="p-2 text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded-lg disabled:opacity-50" title="Refresh">
               <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
@@ -147,7 +199,7 @@ const WebLeadsModal = ({ onClose, onSeen }) => {
         </div>
 
         {/* filters */}
-        <form onSubmit={apply} className="px-6 pt-4 shrink-0">
+        <form onSubmit={apply} noValidate className="px-6 pt-4 shrink-0">
           <div className="flex flex-wrap items-end gap-3">
             <div className="flex flex-col gap-1 flex-1 min-w-[200px]">
               <label className={lbl} htmlFor="wl-search">Search</label>
@@ -159,11 +211,11 @@ const WebLeadsModal = ({ onClose, onSeen }) => {
             </div>
             <div className="flex flex-col gap-1">
               <label className={lbl} htmlFor="wl-from">Received from</label>
-              <input id="wl-from" type="date" value={draft.from} onChange={(e) => setDraft({ ...draft, from: e.target.value })} className={input} />
+              <input id="wl-from" type="date" value={draft.from} max={draft.to || undefined} onChange={(e) => setDraft({ ...draft, from: e.target.value })} className={input} />
             </div>
             <div className="flex flex-col gap-1">
               <label className={lbl} htmlFor="wl-to">to</label>
-              <input id="wl-to" type="date" value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} className={input} />
+              <input id="wl-to" type="date" value={draft.to} min={draft.from || undefined} onChange={(e) => setDraft({ ...draft, to: e.target.value })} className={input} />
             </div>
             {fields.includes('debtType') && debtTypes.length > 0 && (
               <div className="flex flex-col gap-1">

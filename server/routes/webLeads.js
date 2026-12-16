@@ -7,6 +7,7 @@
  *
  *   POST /api/web-leads/receive/:key       public (the key is the credential) - the ad team's endpoint
  *   GET  /api/web-leads                    the signed-in user's own leads, with filters
+ *   GET  /api/web-leads/export             the same leads (same filters) as a CSV download
  *   GET  /api/web-leads/unseen?since=ISO   how many arrived since a moment (dashboard badge)
  *   GET  /api/web-leads/admin/:userId      setup of one user          (superadmin / main org admin)
  *   PUT  /api/web-leads/admin/:userId      turn on/off + choose fields (superadmin / main org admin)
@@ -15,6 +16,7 @@
 const express = require('express');
 const cors = require('cors');
 const crypto = require('crypto');
+const moment = require('moment-timezone');
 const rateLimit = require('express-rate-limit');
 const User = require('../models/User');
 const Organization = require('../models/Organization');
@@ -22,7 +24,7 @@ const WebLead = require('../models/WebLead');
 const WebLeadSource = require('../models/WebLeadSource');
 const { protect } = require('../middleware/auth');
 const { escapeRegex } = require('../utils/regexUtils');
-const { getEasternStartOfDay, getEasternEndOfDay, getEasternNow } = require('../utils/timeFilters');
+const { getEasternStartOfDay, getEasternEndOfDay, getEasternNow, formatEasternTime } = require('../utils/timeFilters');
 const { FIELD_CATALOG, FIELD_KEYS, buildLeadRecord } = require('../utils/webLeads');
 
 const router = express.Router();
@@ -128,7 +130,46 @@ const num = (v) => {
   const n = Number(v);
   return Number.isFinite(n) ? n : NaN;
 };
-const isDay = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+// a real calendar day, YYYY-MM-DD (so 2026-02-31 is refused instead of crashing the query)
+const isDay = (v) => typeof v === 'string' && moment(v, 'YYYY-MM-DD', true).isValid();
+
+/**
+ * Turn the query string into a MongoDB filter for ONE owner's leads. Returns { filter } or
+ * { error } (a message for a 400). Dates are Eastern-time calendar days, inclusive on both ends,
+ * like the rest of the LMS. They always apply to the day the LMS RECEIVED the lead - never to the
+ * "created at" the ad team put inside it.
+ */
+const buildListFilter = (q, ownerId) => {
+  const filter = { owner: ownerId };
+  const and = [];
+
+  if (q.search !== undefined && String(q.search).trim()) {
+    and.push({ searchText: { $regex: escapeRegex(String(q.search).trim().slice(0, 100).toLowerCase()) } });
+  }
+
+  const hasFrom = q.from !== undefined && q.from !== '';
+  const hasTo = q.to !== undefined && q.to !== '';
+  if (hasFrom || hasTo) {
+    if ((hasFrom && !isDay(q.from)) || (hasTo && !isDay(q.to))) return { error: 'from / to must be real dates in the form YYYY-MM-DD' };
+    if (hasFrom && hasTo && q.from > q.to) return { error: 'The "from" date is after the "to" date' };
+    const range = {};
+    if (hasFrom) range.$gte = getEasternStartOfDay(q.from);
+    if (hasTo) range.$lte = getEasternEndOfDay(q.to);
+    and.push({ createdAt: range });
+  }
+
+  if (q.debtType !== undefined && String(q.debtType).trim()) {
+    and.push({ 'data.debtType': { $regex: '^' + escapeRegex(String(q.debtType).trim().slice(0, 200)) + '$', $options: 'i' } });
+  }
+  const ranges = [['minDebt', 'maxDebt', 'debtAmountNum'], ['minScore', 'maxScore', 'creditScoreNum']];
+  for (const [lo, hi, field] of ranges) {
+    const a = num(q[lo]), b = num(q[hi]);
+    if (Number.isNaN(a) || Number.isNaN(b)) return { error: `${lo} / ${hi} must be numbers` };
+    if (a !== null || b !== null) and.push({ [field]: { ...(a !== null ? { $gte: a } : {}), ...(b !== null ? { $lte: b } : {}) } });
+  }
+  if (and.length) filter.$and = and;
+  return { filter };
+};
 
 router.get('/', protect, requireWebLeads, async (req, res) => {
   try {
@@ -136,32 +177,9 @@ router.get('/', protect, requireWebLeads, async (req, res) => {
     const page = Math.max(1, parseInt(q.page, 10) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(q.limit, 10) || 25));
 
-    const filter = { owner: req.user._id };
-    const and = [];
-
-    if (q.search !== undefined && String(q.search).trim()) {
-      and.push({ searchText: { $regex: escapeRegex(String(q.search).trim().slice(0, 100).toLowerCase()) } });
-    }
-    // dates are Eastern-time days, like the rest of the LMS
-    if (q.from !== undefined || q.to !== undefined) {
-      if ((q.from !== undefined && !isDay(q.from)) || (q.to !== undefined && !isDay(q.to))) {
-        return res.status(400).json({ success: false, message: 'from / to must be YYYY-MM-DD' });
-      }
-      const range = {};
-      if (q.from) range.$gte = getEasternStartOfDay(q.from);
-      if (q.to) range.$lte = getEasternEndOfDay(q.to);
-      and.push({ createdAt: range });
-    }
-    if (q.debtType !== undefined && String(q.debtType).trim()) {
-      and.push({ 'data.debtType': { $regex: '^' + escapeRegex(String(q.debtType).trim().slice(0, 200)) + '$', $options: 'i' } });
-    }
-    const ranges = [['minDebt', 'maxDebt', 'debtAmountNum'], ['minScore', 'maxScore', 'creditScoreNum']];
-    for (const [lo, hi, field] of ranges) {
-      const a = num(q[lo]), b = num(q[hi]);
-      if (Number.isNaN(a) || Number.isNaN(b)) return res.status(400).json({ success: false, message: `${lo} / ${hi} must be numbers` });
-      if (a !== null || b !== null) and.push({ [field]: { ...(a !== null ? { $gte: a } : {}), ...(b !== null ? { $lte: b } : {}) } });
-    }
-    if (and.length) filter.$and = and;
+    const built = buildListFilter(q, req.user._id);
+    if (built.error) return res.status(400).json({ success: false, message: built.error });
+    const filter = built.filter;
 
     const todayStart = getEasternStartOfDay(getEasternNow());
     const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
@@ -187,6 +205,61 @@ router.get('/', protect, requireWebLeads, async (req, res) => {
   } catch (err) {
     console.error('[WebLeads] list error:', err);
     res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+// ── CSV export of the signed-in user's own leads, honouring the same filters as the list ──────
+const EXPORT_CAP = 50000;
+
+// One CSV cell. Quotes/commas/new lines are escaped; text that a spreadsheet would run as a
+// formula (starts with = @ tab, or +/- followed by anything other than a number/phone) is defused.
+const csvCell = (v) => {
+  if (v === undefined || v === null) return '';
+  let t = String(v);
+  if (typeof v === 'string' && t.length > 0) {
+    const c = t[0];
+    const numberLike = /^[+\-]?[\d\s().\-]+$/.test(t);
+    if (c === '=' || c === '@' || c === '\t' || c === '\r' || ((c === '+' || c === '-') && !numberLike)) t = "'" + t;
+  }
+  return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+};
+
+router.get('/export', protect, requireWebLeads, async (req, res) => {
+  try {
+    const built = buildListFilter(req.query, req.user._id);
+    if (built.error) return res.status(400).json({ success: false, message: built.error });
+
+    const source = await WebLeadSource.findOne({ user: req.user._id }).select('fields').lean();
+    const cols = FIELD_CATALOG.filter((f) => ((source && source.fields) || []).includes(f.key));
+    const total = await WebLead.countDocuments(built.filter);
+    const rows = Math.min(total, EXPORT_CAP);
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="web_leads_${formatEasternTime(getEasternNow(), 'YYYYMMDD_HHmmss')}.csv"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Export-Count', String(rows));
+    res.setHeader('X-Export-Total', String(total));
+    res.setHeader('Access-Control-Expose-Headers', 'X-Export-Count, X-Export-Total, Content-Disposition');
+
+    // BOM so Excel reads accents / emoji correctly
+    res.write('\uFEFF' + ['Received (Eastern)', ...cols.map((c) => c.label)].map(csvCell).join(',') + '\r\n');
+
+    const cursor = WebLead.find(built.filter).sort({ createdAt: -1, _id: -1 }).limit(EXPORT_CAP).lean().cursor();
+    let buffer = [];
+    for await (const lead of cursor) {
+      const d = lead.data || {};
+      buffer.push([
+        formatEasternTime(lead.createdAt),
+        ...cols.map((c) => (c.key === 'createdAt' ? (lead.adCreatedAt ? formatEasternTime(lead.adCreatedAt) : d.createdAt) : d[c.key])),
+      ].map(csvCell).join(','));
+      if (buffer.length >= 500) { res.write(buffer.join('\r\n') + '\r\n'); buffer = []; }
+    }
+    if (buffer.length) res.write(buffer.join('\r\n') + '\r\n');
+    res.end();
+  } catch (err) {
+    console.error('[WebLeads] export error:', err);
+    if (res.headersSent) return res.end();
+    res.status(500).json({ success: false, message: 'Export failed' });
   }
 });
 
